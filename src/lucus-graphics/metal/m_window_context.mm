@@ -10,6 +10,7 @@ void m_window_context::init(id<MTLDevice> device, window* window)
 {
     assert(device);
     assert(window);
+    _window = window;
 
     NSWindow* ns_window = glfwGetCocoaWindow(window->getGLFWwindow());
     if (!ns_window)
@@ -30,13 +31,29 @@ void m_window_context::init(id<MTLDevice> device, window* window)
     metalLayer.maximumDrawableCount = g_desiredSwapchainImageCount;
     metalLayer.contentsScale = [ns_window backingScaleFactor];
 
-    cachedDrawableSize = CGSizeMake((CGFloat)window->framebuffer_width(), (CGFloat)window->framebuffer_height());
+    cachedDrawableSize = currentWindowSize();
     metalLayer.drawableSize = cachedDrawableSize;
 
     [content_view setWantsLayer:YES];
     [content_view setLayer:metalLayer];
 
     frameSemaphore = dispatch_semaphore_create(g_framesInFlight);
+}
+
+CGSize m_window_context::currentWindowSize() const
+{
+    return CGSizeMake((CGFloat)_window->framebuffer_width(), (CGFloat)_window->framebuffer_height());
+}
+
+bool m_window_context::needsResize() const
+{
+    return !CGSizeEqualToSize(currentWindowSize(), cachedDrawableSize);
+}
+
+void m_window_context::resizeDrawable()
+{
+    cachedDrawableSize = currentWindowSize();
+    metalLayer.drawableSize = cachedDrawableSize;
 }
 
 void m_window_context::wait_frame()

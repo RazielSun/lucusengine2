@@ -82,6 +82,7 @@ namespace lucus
 
         void init(VkDevice device, VkPhysicalDevice gpu, const vk_render_target_desc& init_desc);
         void createResources();
+        void resize(VkExtent2D extent, u32 count);
         void cleanup();
 
         private:
@@ -99,6 +100,7 @@ namespace lucus
         u32                 height;
 
         u64  hash() const;
+        bool references(const render_target_handle& rt) const;
     };
 
     struct vk_framebuffer_desc
@@ -113,6 +115,7 @@ namespace lucus
 
     struct vk_framebuffer
     {
+        vk_framebuffer_key key{};
         std::vector<VkFramebuffer> frameBuffers;
 
         void init(VkDevice device, VkPhysicalDevice gpu, const vk_framebuffer_desc& init_desc);
@@ -122,10 +125,9 @@ namespace lucus
             VkDevice _device;
     };
 
-    struct vk_image_sync
+    struct vk_semaphore
     {
-        VkSemaphore imageAvailable {VK_NULL_HANDLE};
-        VkSemaphore renderFinished {VK_NULL_HANDLE};
+        VkSemaphore handle {VK_NULL_HANDLE};
 
         void init(VkDevice device);
         void cleanup();

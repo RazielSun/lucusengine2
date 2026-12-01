@@ -20,6 +20,7 @@ namespace lucus
             virtual void init(const rhi_init_desc& desc) override;
 
             virtual window_context_handle createWindowContext(const window_handle& handle) override;
+            virtual bool prepareWindowContext(const window_context_handle& handle) override;
             virtual void getWindowContextSize(const window_context_handle& handle, u32& width, u32& height) const override;
             virtual render_target_handle getWindowContextRenderTarget(const window_context_handle& handle, render_target_type rt_type) const override;
             virtual const window_gbuffer_targets& getWindowContextGBufferTargets(const window_context_handle& handle) const override;
@@ -57,6 +58,7 @@ namespace lucus
             void beginFrame(u32 frameIndex);
             void recordCommands(const dx_window_context& ctx, u32 frameIndex, const gpu_command_buffer& cmd);
             void submitFrame();
+            void resizeWindowContext(dx_window_context& ctx);
 
             void prepareFrameCapture(const dx_window_context& ctx, image_capture& capture, frame_readback& readback);
             void recordFrameCapture(const dx_window_context& ctx, const frame_readback& readback);

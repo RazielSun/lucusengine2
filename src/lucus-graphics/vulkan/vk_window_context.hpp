@@ -20,11 +20,11 @@ namespace lucus
 
         VkSwapchainKHR swapChain{ VK_NULL_HANDLE };
 
-        void init(VkPhysicalDevice gpu, VkDevice device, VkSurfaceKHR surface, window* window);
+        void init(VkPhysicalDevice gpu, VkDevice device, VkSurfaceKHR surface, VkExtent2D framebufferExtent);
         void cleanup();
 
         private:
-            VkDevice _device;
+            VkDevice _device{ VK_NULL_HANDLE };
     };
     
     struct vk_window_context
@@ -36,8 +36,11 @@ namespace lucus
         VkSurfaceFormatKHR selectedFormat;
 
         uint32_t currentImageIndex = 0;
-        // Sized from the count the driver actually reported, not from a constant.
-        std::vector<vk_image_sync> imageSync{};
+        std::array<vk_semaphore, g_framesInFlight> imageAvailable{};
+        std::vector<vk_semaphore> renderFinished{};
+
+        VkExtent2D windowExtent{};
+        bool bSwapchainStale{ false };
 
         render_target_handle color_handle;
         render_target_handle depth_handle;
@@ -48,14 +51,23 @@ namespace lucus
         void init_images(vk_render_target& render_target);
         void cleanup();
 
-        void acquire_image(u32 frameIndex);
+        VkExtent2D currentWindowExtent() const;
+        bool needsSwapchainRecreation() const;
+        void createSwapchain();
+
+        bool acquire_image(u32 frameIndex);
+        void onPresentResult(VkResult result);
+
+        const vk_semaphore& imageAvailableFor(u32 frameIndex) const { return imageAvailable[frameIndex % g_framesInFlight]; }
+        const vk_semaphore& renderFinishedForCurrentImage() const { return renderFinished[currentImageIndex]; }
 
     protected:
-        void initSurface(VkPhysicalDevice gpu, window* window);
+        void initSurface(VkPhysicalDevice gpu);
 
     private:
-        VkInstance _instance;
-        VkDevice _device;
-        VkPhysicalDevice _gpu;
+        VkInstance _instance{ VK_NULL_HANDLE };
+        VkDevice _device{ VK_NULL_HANDLE };
+        VkPhysicalDevice _gpu{ VK_NULL_HANDLE };
+        window* _window{ nullptr };
     };
 }

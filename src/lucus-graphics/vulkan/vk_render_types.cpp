@@ -18,6 +18,22 @@ u64 vk_framebuffer_key::hash() const
     return h;
 }
 
+bool vk_framebuffer_key::references(const render_target_handle& rt) const
+{
+    if (depthTarget.get() == rt.get())
+    {
+        return true;
+    }
+    for (u8 c = 0; c < colorCount; ++c)
+    {
+        if (colorTargets[c].get() == rt.get())
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 void vk_commandbuffer_pool::init(VkDevice device, uint32_t queueFamilyIndex)
 {
     _device = device;
@@ -192,9 +208,9 @@ void lucus::vk_render_target::createResources()
     }
     views.resize(desc.count);
     states.assign(desc.count, resource_state::UNDEFINED);
-    if (desc.bUseDescriptorSet)
+    if (desc.bUseDescriptorSet && descriptorSets.size() < desc.count)
     {
-        descriptorSets.resize(desc.count);
+        descriptorSets.resize(desc.count, VK_NULL_HANDLE);
     }
 
     for (u32 i = 0; i < desc.count; ++i)
@@ -210,16 +226,20 @@ void lucus::vk_render_target::createResources()
             assert(desc.descriptorPool);
             assert(desc.descriptorSetLayout);
 
-            VkDescriptorSetAllocateInfo allocInfo{};
-            allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
-            allocInfo.descriptorPool = desc.descriptorPool;
-            allocInfo.descriptorSetCount = 1;
-            allocInfo.pSetLayouts = &desc.descriptorSetLayout;
+            if (descriptorSets[i] == VK_NULL_HANDLE)
+            {
+                VkDescriptorSetAllocateInfo allocInfo{};
+                allocInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+                allocInfo.descriptorPool = desc.descriptorPool;
+                allocInfo.descriptorSetCount = 1;
+                allocInfo.pSetLayouts = &desc.descriptorSetLayout;
 
-            if (vkAllocateDescriptorSets(_device, &allocInfo, &descriptorSets[i]) != VK_SUCCESS) {
-                throw std::runtime_error("failed to allocate descriptor sets!");
+                if (vkAllocateDescriptorSets(_device, &allocInfo, &descriptorSets[i]) != VK_SUCCESS) {
+                    throw std::runtime_error("failed to allocate descriptor sets!");
+                }
             }
-            
+
+
             VkDescriptorImageInfo dsInfo{};
             dsInfo.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
             dsInfo.imageView = views[i];
@@ -236,6 +256,14 @@ void lucus::vk_render_target::createResources()
             vkUpdateDescriptorSets(_device, 1, &write, 0, nullptr);
         }
     }
+}
+
+void vk_render_target::resize(VkExtent2D extent, u32 count)
+{
+    cleanup();
+    desc.extent = extent;
+    desc.count = count;
+    createResources();
 }
 
 void vk_render_target::cleanup()
@@ -260,7 +288,7 @@ void vk_render_target::cleanup()
     }
 }
 
-void vk_image_sync::init(VkDevice device)
+void vk_semaphore::init(VkDevice device)
 {
     _device = device;
 
@@ -268,21 +296,17 @@ void vk_image_sync::init(VkDevice device)
         .sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO
     };
 
-    if (vkCreateSemaphore(device, &semaphoreInfo, nullptr, &imageAvailable) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create synchronization objects for a frame!");
+    if (vkCreateSemaphore(device, &semaphoreInfo, nullptr, &handle) != VK_SUCCESS) {
+        throw std::runtime_error("failed to create semaphore!");
     }
-
-    if (vkCreateSemaphore(device, &semaphoreInfo, nullptr, &renderFinished) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create synchronization objects for a frame!");
-    }
-
-    std::printf("Semaphores are created successfully\n");
 }
 
-void vk_image_sync::cleanup()
+void vk_semaphore::cleanup()
 {
-    vkDestroySemaphore(_device, imageAvailable, nullptr);
-    vkDestroySemaphore(_device, renderFinished, nullptr);
+    if (handle != VK_NULL_HANDLE) {
+        vkDestroySemaphore(_device, handle, nullptr);
+        handle = VK_NULL_HANDLE;
+    }
 }
 
 void vk_frame_sync::init(VkDevice device)

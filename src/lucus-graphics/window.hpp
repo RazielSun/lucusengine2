@@ -20,17 +20,18 @@ namespace lucus
         int framebuffer_width() const { return _framebufferWidth; }
         int framebuffer_height() const { return _framebufferHeight; }
         
+        void resize(int width, int height);
+
         void close();
         bool shouldClose() const;
         void tick();
 
         GLFWwindow* getGLFWwindow();
     
-    protected:
-        void create();
-        void destroy();
-
     private:
+        static void onWindowSize(GLFWwindow* glfw_window, int width, int height);
+        static void onFramebufferSize(GLFWwindow* glfw_window, int width, int height);
+
         GLFWwindow* _window;
 
         std::string _title;

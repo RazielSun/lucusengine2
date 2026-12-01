@@ -13,6 +13,7 @@ void dx_window_context::init(Com<IDXGIFactory4> factory, Com<ID3D12Device> devic
     mCommandQueue = commandQueue;
 
     assert(window);
+    mWindow = window;
 
     HWND hwnd = glfwGetWin32Window(window->getGLFWwindow());
     std::printf("HWND created successfully\n");
@@ -78,6 +79,35 @@ void lucus::dx_window_context::init_images(dx_render_target &rt)
     }
 
     std::printf("SwapChain RTV images initialized (%u)\n", imageCount);
+}
+
+u32 dx_window_context::currentWindowWidth() const
+{
+    return static_cast<u32>(mWindow->framebuffer_width());
+}
+
+u32 dx_window_context::currentWindowHeight() const
+{
+    return static_cast<u32>(mWindow->framebuffer_height());
+}
+
+bool dx_window_context::needsResize() const
+{
+    return currentWindowWidth() != width || currentWindowHeight() != height;
+}
+
+void dx_window_context::resizeSwapchain(dx_render_target& rt)
+{
+    rt.color.cleanup();
+
+    width = currentWindowWidth();
+    height = currentWindowHeight();
+    ThrowIfFailed(swapChain->ResizeBuffers(imageCount, width, height, DXGI_FORMAT_UNKNOWN, 0), "Failed SwapChain ResizeBuffers");
+    backBufferIndex = swapChain->GetCurrentBackBufferIndex();
+
+    init_images(rt);
+
+    std::printf("IDXGISwapChain resized (%ux%u)\n", width, height);
 }
 
 void dx_window_context::cleanup()

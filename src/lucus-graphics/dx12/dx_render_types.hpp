@@ -187,8 +187,10 @@ namespace lucus
         dx_images depth;
 
         bool bSwapChain {false};
+        dx_render_target_desc desc{};
 
         void init(Com<ID3D12Device> device, const dx_render_target_desc& init_desc);
+        void resize(Com<ID3D12Device> device, u32 width, u32 height);
         void cleanup();
     };
 }

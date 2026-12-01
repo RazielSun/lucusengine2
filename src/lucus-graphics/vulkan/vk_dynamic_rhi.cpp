@@ -462,6 +462,71 @@ window_context_handle vk_dynamic_rhi::createWindowContext(const window_handle& h
     return out_handle;
 }
 
+bool vk_dynamic_rhi::prepareWindowContext(const window_context_handle& ctx_handle)
+{
+    if (!ctx_handle.is_valid() || ctx_handle.as_index() >= _contexts.size())
+    {
+        return false;
+    }
+
+    vk_window_context& ctx = _contexts[ctx_handle.as_index()];
+    const VkExtent2D extent = ctx.currentWindowExtent();
+    if (extent.width == 0 || extent.height == 0)
+    {
+        return false;
+    }
+
+    if (ctx.needsSwapchainRecreation())
+    {
+        recreateWindowContext(ctx);
+    }
+    return true;
+}
+
+void vk_dynamic_rhi::recreateWindowContext(vk_window_context& ctx)
+{
+    waitIdle();
+
+    auto& color = _renderTargets[ctx.color_handle.as_index()];
+    color.cleanup();
+    ctx.createSwapchain();
+    ctx.init_images(color);
+
+    const VkExtent2D extent = ctx.swapChain.extent;
+    _renderTargets[ctx.depth_handle.as_index()].resize(extent, ctx.swapChain.imageCount);
+
+    std::vector<render_target_handle> resized{ ctx.color_handle, ctx.depth_handle };
+    if (ctx.gbuffer.valid())
+    {
+        for (const auto& rt : { ctx.gbuffer.a, ctx.gbuffer.b, ctx.gbuffer.c, ctx.gbuffer.depth })
+        {
+            _renderTargets[rt.as_index()].resize(extent, g_framesInFlight);
+            resized.push_back(rt);
+        }
+    }
+
+    for (const auto& rt : resized)
+    {
+        dropFramebuffersUsing(rt);
+    }
+}
+
+void vk_dynamic_rhi::dropFramebuffersUsing(const render_target_handle& rt)
+{
+    for (auto it = _framebuffers.begin(); it != _framebuffers.end();)
+    {
+        if (it->second.key.references(rt))
+        {
+            it->second.cleanup();
+            it = _framebuffers.erase(it);
+        }
+        else
+        {
+            ++it;
+        }
+    }
+}
+
 void vk_dynamic_rhi::getWindowContextSize(const window_context_handle& ctx_handle, u32& width, u32& height) const
 {
     width = 0, height = 0;
@@ -537,13 +602,22 @@ void vk_dynamic_rhi::execute(const window_context_handle& ctx_handle, u32 frameI
 
     vk_window_context& ctx = _contexts[ctx_handle.as_index()];
 
+    VkCommandBuffer cmdBuffer = beginFrame(ctx, frameIndex);
+    if (cmdBuffer == VK_NULL_HANDLE)
+    {
+        if (capture)
+        {
+            throw std::runtime_error("Vulkan screenshot: swapchain went out of date");
+        }
+        return;
+    }
+
     frame_readback readback;
     if (capture)
     {
         prepareFrameCapture(ctx, *capture, readback);
     }
 
-    VkCommandBuffer cmdBuffer = beginFrame(ctx, frameIndex);
     recordCommands(ctx, frameIndex % g_framesInFlight, cmdBuffer, cmd);
     if (capture)
     {
@@ -555,7 +629,7 @@ void vk_dynamic_rhi::execute(const window_context_handle& ctx_handle, u32 frameI
     {
         completeFrameCapture(frameIndex, readback, *capture);
     }
-    presentFrame(ctx, frameIndex);
+    presentFrame(ctx);
 }
 
 VkCommandBuffer vk_dynamic_rhi::beginFrame(vk_window_context& ctx, u32 frameIndex)
@@ -567,7 +641,10 @@ VkCommandBuffer vk_dynamic_rhi::beginFrame(vk_window_context& ctx, u32 frameInde
         throw std::runtime_error("Vulkan frame fence wait failed");
     }
 
-    ctx.acquire_image(frameIndex);
+    if (!ctx.acquire_image(frameIndex))
+    {
+        return VK_NULL_HANDLE;
+    }
 
     VkCommandBuffer& cmdBuffer = _commandbuffer_pool.getCommandBuffer(currentFrame);
     if (vkResetCommandBuffer(cmdBuffer, 0) != VK_SUCCESS)
@@ -860,17 +937,16 @@ void vk_dynamic_rhi::submitFrame(const vk_window_context& ctx, u32 frameIndex, V
         throw std::runtime_error("failed to record command buffer!");
     }
 
-    u32 imageIndex = frameIndex % static_cast<u32>(ctx.imageSync.size());
 	const VkPipelineStageFlags waitPipelineStage{ VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT };
 	VkSubmitInfo submitInfo{
 		.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
 		.waitSemaphoreCount = 1,
-		.pWaitSemaphores = &ctx.imageSync[imageIndex].imageAvailable,
+		.pWaitSemaphores = &ctx.imageAvailableFor(frameIndex).handle,
 		.pWaitDstStageMask = &waitPipelineStage,
 		.commandBufferCount = 1,
 		.pCommandBuffers = &cmdBuffer,
 		.signalSemaphoreCount = 1,
-		.pSignalSemaphores = &ctx.imageSync[imageIndex].renderFinished
+		.pSignalSemaphores = &ctx.renderFinishedForCurrentImage().handle
 	};
     
     if (vkResetFences(_deviceHandle, 1, &frameSync[currentFrame].fence) != VK_SUCCESS)
@@ -882,24 +958,19 @@ void vk_dynamic_rhi::submitFrame(const vk_window_context& ctx, u32 frameIndex, V
 	}
 }
 
-void vk_dynamic_rhi::presentFrame(const vk_window_context& ctx, u32 frameIndex)
+void vk_dynamic_rhi::presentFrame(vk_window_context& ctx)
 {
-    const u32 imageIndex = frameIndex % static_cast<u32>(ctx.imageSync.size());
 	VkPresentInfoKHR presentInfo{
         .sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
         .waitSemaphoreCount = 1,
-        .pWaitSemaphores = &ctx.imageSync[imageIndex].renderFinished,
+        .pWaitSemaphores = &ctx.renderFinishedForCurrentImage().handle,
         .swapchainCount = 1,
         .pSwapchains = &ctx.swapChain.swapChain,
         .pImageIndices = &ctx.currentImageIndex,
         .pResults = nullptr
     };
 
-    const VkResult present_result = vkQueuePresentKHR(_graphicsQueue, &presentInfo);
-    if (present_result != VK_SUCCESS && present_result != VK_SUBOPTIMAL_KHR)
-    {
-        throw std::runtime_error("Vulkan present failed with result " + std::to_string(present_result));
-    }
+    ctx.onPresentResult(vkQueuePresentKHR(_graphicsQueue, &presentInfo));
 }
 
 void vk_dynamic_rhi::prepareFrameCapture(const vk_window_context& ctx, image_capture& capture, frame_readback& readback)
@@ -1626,6 +1697,7 @@ const vk_framebuffer& vk_dynamic_rhi::findOrCreateFramebuffer(const vk_framebuff
     assert(pair.second);
 
     vk_framebuffer& fb = pair.first->second;
+    fb.key = key;
     fb.init(_deviceHandle, _device->getGPU(), fb_desc);
 
     return fb;

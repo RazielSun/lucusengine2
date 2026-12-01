@@ -22,6 +22,7 @@ namespace lucus
             virtual void init(const rhi_init_desc& desc) override;
 
             virtual window_context_handle createWindowContext(const window_handle& handle) override;
+            virtual bool prepareWindowContext(const window_context_handle& handle) override;
             virtual void getWindowContextSize(const window_context_handle& handle, u32& width, u32& height) const override;
             virtual render_target_handle getWindowContextRenderTarget(const window_context_handle& handle, render_target_type rt_type) const override;
 

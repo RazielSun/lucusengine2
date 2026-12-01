@@ -24,11 +24,18 @@ namespace lucus
 
         void init(id<MTLDevice> device, window* window);
 
+        CGSize currentWindowSize() const;
+        bool needsResize() const;
+        void resizeDrawable();
+
         void wait_frame();
 
         id<CAMetalDrawable> getNewDrawable();
         CGSize getDrawableSize() const;
 
         MTLPixelFormat getPixelFormat() const { return metalLayer.pixelFormat; }
+
+    private:
+        window* _window { nullptr };
     };
 }

@@ -16,11 +16,10 @@ namespace lucus
         ~window_manager();
 
         void createWindow(int width, int height, const std::string& title);
+        void resizeWindow(int index, int width, int height);
 
         window_handle getMainWindow() const;
         window* getWindow(const window_handle& handle) const;
-
-    protected:
 
     private:
         window_handle _mainWindow;

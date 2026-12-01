@@ -120,6 +120,42 @@ window_context_handle dx_dynamic_rhi::createWindowContext(const window_handle& h
     return out_handle;
 }
 
+bool dx_dynamic_rhi::prepareWindowContext(const window_context_handle& ctx_handle)
+{
+    if (!ctx_handle.is_valid() || ctx_handle.as_index() >= _contexts.size())
+    {
+        return false;
+    }
+
+    auto& ctx = _contexts[ctx_handle.as_index()];
+    if (ctx.currentWindowWidth() == 0 || ctx.currentWindowHeight() == 0)
+    {
+        return false;
+    }
+
+    if (ctx.needsResize())
+    {
+        resizeWindowContext(ctx);
+    }
+    return true;
+}
+
+void dx_dynamic_rhi::resizeWindowContext(dx_window_context& ctx)
+{
+    waitIdle();
+
+    ctx.resizeSwapchain(_renderTargets[ctx.color_handle.as_index()]);
+    _renderTargets[ctx.depth_handle.as_index()].resize(_deviceHandle, ctx.width, ctx.height);
+
+    if (ctx.gbuffer.valid())
+    {
+        for (const auto& rt : { ctx.gbuffer.a, ctx.gbuffer.b, ctx.gbuffer.c, ctx.gbuffer.depth })
+        {
+            _renderTargets[rt.as_index()].resize(_deviceHandle, ctx.width, ctx.height);
+        }
+    }
+}
+
 void dx_dynamic_rhi::getWindowContextSize(const window_context_handle& ctx_handle, u32& width, u32& height) const
 {
     width = 0, height = 0;

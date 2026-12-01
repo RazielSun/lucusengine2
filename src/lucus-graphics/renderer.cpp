@@ -85,6 +85,16 @@ void renderer::tick(float dt, image_capture* capture)
 
     for (const auto& context : _dynamicRHI->getWindowContexts())
     {
+        const bool is_capture_context = capture && context.get() == _dynamicRHI->getWindowContexts().front().get();
+        if (!_dynamicRHI->prepareWindowContext(context))
+        {
+            if (is_capture_context)
+            {
+                throw std::runtime_error("Cannot capture a frame from a window with zero area");
+            }
+            continue;
+        }
+
         if (_currentScene)
         {
             gpu_command_buffer cmd;
@@ -109,9 +119,7 @@ void renderer::tick(float dt, image_capture* capture)
                 lightingPass(_currentScene.get(), pc, cmd);
             }
 
-            image_capture* context_capture = capture && context.get() == _dynamicRHI->getWindowContexts().front().get()
-                ? capture : nullptr;
-            _dynamicRHI->execute(context, g_frameIndex, cmd, context_capture);
+            _dynamicRHI->execute(context, g_frameIndex, cmd, is_capture_context ? capture : nullptr);
         }
     }
 

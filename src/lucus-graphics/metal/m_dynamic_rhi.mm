@@ -123,6 +123,30 @@ window_context_handle m_dynamic_rhi::createWindowContext(const window_handle& ha
     return out_handle;
 }
 
+bool m_dynamic_rhi::prepareWindowContext(const window_context_handle& ctx_handle)
+{
+    if (!ctx_handle.is_valid() || ctx_handle.as_index() >= _contexts.size())
+    {
+        return false;
+    }
+
+    auto& ctx = _contexts[ctx_handle.as_index()];
+    const CGSize size = ctx.currentWindowSize();
+    if (size.width <= 0 || size.height <= 0)
+    {
+        return false;
+    }
+
+    if (ctx.needsResize())
+    {
+        ctx.resizeDrawable();
+        auto& depth = _renderTargets[ctx.depth_handle.as_index()];
+        depth.init(_deviceHandle, static_cast<u32>(size.width), static_cast<u32>(size.height),
+            depth.type, static_cast<u32>(depth.textures.size()));
+    }
+    return true;
+}
+
 void m_dynamic_rhi::getWindowContextSize(const window_context_handle& ctx_handle, u32& width, u32& height) const
 {
     width = 0, height = 0;

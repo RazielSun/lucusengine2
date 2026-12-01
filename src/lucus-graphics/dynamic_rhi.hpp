@@ -28,6 +28,7 @@ namespace lucus
 
         virtual window_context_handle createWindowContext(const window_handle& handle) = 0;
         virtual const std::vector<window_context_handle>& getWindowContexts() const { return _contextHandles; }
+        virtual bool prepareWindowContext(const window_context_handle& handle) = 0;
         virtual void getWindowContextSize(const window_context_handle& handle, u32& width, u32& height) const = 0;
         virtual render_target_handle getWindowContextRenderTarget(const window_context_handle& handle, render_target_type rt_type) const = 0;
 

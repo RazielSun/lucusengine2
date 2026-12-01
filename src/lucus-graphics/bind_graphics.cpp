@@ -113,6 +113,13 @@ void lucus::bind_window_manager_class_and_object()
         asCALL_THISCALL
     ); assert(r >= 0);
 
+    r = engine->RegisterObjectMethod(
+        window_manager_class_name,
+        "void ResizeWindow(int, int, int)",
+        asMETHOD(window_manager, resizeWindow),
+        asCALL_THISCALL
+    ); assert(r >= 0);
+
     std::string property = std::string(window_manager_class_name) + " " + window_manager_global_name;
     r = engine->RegisterGlobalProperty(property.c_str(), &window_manager::instance()); assert(r >= 0);
 }

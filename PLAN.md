@@ -19,15 +19,15 @@ hazard · **P2** cleanup, no user-visible symptom today.
 | id | prio | title | where |
 |----|------|-------|-------|
 | B1 | P0 | ~~Framebuffer view array sized by constant, not by real swapchain image count~~ **fixed** | `vulkan/vk_dynamic_rhi.cpp` |
-| B2 | P0 | `g_swapchainImageCount` treated as fact everywhere else too | `vulkan/vk_window_context.*` |
+| B2 | P0 | ~~`g_swapchainImageCount` treated as fact everywhere else too~~ **fixed** | `vulkan/vk_window_context.*` |
 | B3 | P1 | ~~Camera frame uniform buffer is keyed by camera, not by camera+window~~ **fixed** | `renderer.cpp` |
 | B4 | P1 | ~~Texture-upload tick skips the whole frame and still advances the frame ring~~ **fixed** | `renderer.cpp` |
 | B5 | P1 | Shadow pass re-recorded per window context into one shared render target | `renderer.cpp` |
-| B6 | P1 | Acquire / present return codes discarded | `vulkan/` |
+| B6 | P1 | ~~Acquire / present return codes discarded~~ **fixed** | `vulkan/` |
 | B7 | P1 | DX12 renders the triangle upside down | `shaders/`, `dx12/` |
 | B8 | P2 | ~~Sampler state cannot be described through the RHI~~ **fixed** | `dynamic_rhi.hpp`, backend sampler types |
-| B9 | P2 | Semaphore ring and fence ring have different lengths | `vulkan/vk_dynamic_rhi.cpp` |
-| B10 | P2 | Framebuffer cache is never invalidated and its key has no context | `vulkan/` |
+| B9 | P2 | ~~Semaphore ring and fence ring have different lengths~~ **fixed** | `vulkan/vk_dynamic_rhi.cpp` |
+| B10 | P2 | ~~Framebuffer cache is never invalidated and its key has no context~~ **fixed** | `vulkan/` |
 | B11 | P1 | Every draw reads the last material uniform written in the frame | `renderer.cpp` |
 | B12 | P1 | PSO identity is mutable and does not include the render pass | `material.*`, `renderer.cpp`, RHI backends |
 | B13 | P1 | Truncated hashes are used as unique GPU resource handles | `mesh.cpp`, `material.cpp`, RHI backends |
@@ -57,7 +57,12 @@ Reproduced on Mesa (4 images), invisible on any driver that happens to return 3.
 **Closed.** Verified: 14/14 tests pass with the fix. Kept here because B2 is the
 same assumption left unfixed elsewhere.
 
-### B2 — `g_swapchainImageCount` treated as fact · P0
+### B2 — `g_swapchainImageCount` treated as fact · P0 · **FIXED**
+
+**Resolution.** Per-image state is sized from `vk_swapchain::imageCount` (what
+`vkGetSwapchainImagesKHR` returned) and is re-derived on every swapchain
+recreation. `renderFinished` grows with the image count; nothing per-image is
+indexed by a compile-time constant. Original entry below.
 
 [render_types.hpp:12](src/lucus-graphics/render_types.hpp#L12) ·
 [vk_window_context.hpp:38](src/lucus-graphics/vulkan/vk_window_context.hpp#L38) ·
@@ -230,7 +235,12 @@ and it becomes a real write hazard the moment contexts stop being serialized.
 
 **Done when:** the shadow pass is recorded once regardless of window count.
 
-### B6 — Acquire / present results discarded · P1
+### B6 — Acquire / present results discarded · P1 · **FIXED**
+
+**Resolution.** `acquire_image` returns `false` on `VK_ERROR_OUT_OF_DATE_KHR`
+and `execute` skips the frame; `SUBOPTIMAL` and out-of-date from either call
+mark the swapchain stale, and the next `prepareWindowContext` recreates it.
+Any other result still throws. Original entry below.
 
 [vk_window_context.cpp:149](src/lucus-graphics/vulkan/vk_window_context.cpp#L149) ·
 [vk_dynamic_rhi.cpp:684](src/lucus-graphics/vulkan/vk_dynamic_rhi.cpp#L684)
@@ -299,7 +309,12 @@ address mode and border colour above, all distinct. Suite 14/14.
 not belong in this change. Tracked under **F3** (PBR), which is where soft
 shadows start to matter.
 
-### B9 — Mismatched sync ring lengths · P2
+### B9 — Mismatched sync ring lengths · P2 · **FIXED**
+
+**Resolution.** `vk_image_sync` is gone. `imageAvailable` is a
+`g_framesInFlight` array indexed by frame slot (it guards the acquire for that
+slot); `renderFinished` is one semaphore per swapchain image, indexed by the
+acquired image index. Original entry below.
 
 [render_types.hpp:11-12](src/lucus-graphics/render_types.hpp#L11-L12) ·
 [vk_dynamic_rhi.cpp:380](src/lucus-graphics/vulkan/vk_dynamic_rhi.cpp#L380) ·
@@ -313,7 +328,14 @@ image *i*, not by a frame slot.
 
 **Done when:** semaphore ownership matches what each one actually guards.
 
-### B10 — Framebuffer cache never invalidated · P2
+### B10 — Framebuffer cache never invalidated · P2 · **FIXED**
+
+**Resolution.** Each cached `vk_framebuffer` keeps its key, and
+`dropFramebuffersUsing(rt)` destroys every framebuffer referencing a render
+target that was recreated. Ownership is identified by the target handles in
+the key: swapchain color, depth and G-buffer targets are per window, so their
+framebuffers are per window; the shadow framebuffer is shared on purpose and is
+never resized. Original entry below.
 
 [vk_dynamic_rhi.hpp:88](src/lucus-graphics/vulkan/vk_dynamic_rhi.hpp#L88) ·
 [vk_render_types.hpp:94](src/lucus-graphics/vulkan/vk_render_types.hpp#L94)
@@ -568,7 +590,7 @@ the suppression carries a written reason.
 |----|------|-------|
 | S1 | P1 | Metal backend does not match the current RHI interface — **reopened, compiles** |
 | S2 | P1 | `assert()` used as production error handling |
-| S3 | P1 | No swapchain recreation / window resize |
+| S3 | P1 | ~~No swapchain recreation / window resize~~ **fixed** |
 | S4 | P2 | ~~GCC cannot compile the project~~ **fixed** |
 | S5 | P2 | ~~`compile_vulkan.sh` does not resolve `slangc` from `scripts/tools`~~ **fixed** |
 | S6 | P2 | Tests only check the exit code |
@@ -670,7 +692,18 @@ for every `VkResult`. Keep `assert` for genuinely impossible states.
 
 **Done when:** a Release build fails loudly instead of silently.
 
-### S3 — No swapchain recreation · P1
+### S3 — No swapchain recreation · P1 · **FIXED**
+
+**Resolution.** Windows are resizable and track framebuffer size through GLFW
+callbacks. `dynamic_rhi::prepareWindowContext` runs before each context is
+recorded: it returns `false` for a zero-area (minimized) window, which the
+renderer skips, and otherwise recreates the swapchain and resizes the
+window-owned depth and G-buffer targets when the size changed or the swapchain
+went stale. Vulkan recreates via `oldSwapchain`, DX12 via `ResizeBuffers`,
+Metal by updating `drawableSize` and the depth target. Scripts can call
+`g_window_manager.ResizeWindow(index, w, h)`; `two_windows_resize_test`
+resizes both windows. Only Vulkan is run here; DX12 and Metal are unbuilt.
+Original entry below.
 
 No GLFW framebuffer-size callback exists anywhere in
 [window.cpp](src/lucus-graphics/window.cpp) /
@@ -952,7 +985,7 @@ regression. Until **S6** exists, nothing stops it coming back.
 
 ## Recommended execution order
 
-1. **B2** — remove the remaining fixed swapchain-image-count assumptions.
+1. ~~**B2**~~ — done together with step 5.
 2. **B11** — make material data correct per draw. B3, the per-window half of
    the same defect, is already fixed; this is the remaining per-draw half and
    still wants a frame-local uniform ring with dynamic offsets.
@@ -960,7 +993,7 @@ regression. Until **S6** exists, nothing stops it coming back.
    pipeline variants and transient targets.
 4. **B14** — make ownership explicit before scene lookup and scene-lifecycle
    features add more retained references.
-5. **B6 + B10 + S3** — implement resize as one lifecycle change.
+5. ~~**B6 + B10 + S3**~~ — done as one lifecycle change, together with B2 and B9.
 6. **S1 + S8 + S9** — decide Metal status, expose capabilities and enforce
    backend interface parity in CI.
 7. **B5 + S7** — introduce the per-frame/per-window render context, hoist the

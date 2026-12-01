@@ -17,19 +17,20 @@ void vk_window_context::init(VkInstance instance, VkPhysicalDevice gpu, VkDevice
     _instance = instance;
     _device = device;
 	_gpu = gpu;
+    _window = window;
 
     VkResult result = glfwCreateWindowSurface(instance, window->getGLFWwindow(), nullptr, &surface);
     if (result != VK_SUCCESS) {
         throw std::runtime_error("Failed to create window surface!");
     }
 
-    initSurface(gpu, window);
-    swapChain.init(gpu, device, surface, window);
+    initSurface(gpu);
 
-	imageSync.resize(swapChain.imageCount);
-	for (auto& img_sync : imageSync) {
-        img_sync.init(device);
+    for (auto& semaphore : imageAvailable) {
+        semaphore.init(device);
     }
+
+    createSwapchain();
 }
 
 void vk_window_context::init_images(vk_render_target& render_target)
@@ -43,15 +44,21 @@ void vk_window_context::init_images(vk_render_target& render_target)
     }
     assert(imageCount == swapChain.imageCount);
 
+    render_target.desc.extent = swapChain.extent;
+    render_target.desc.count = imageCount;
 	render_target.desc.bUseDescriptorSet = false;
 	render_target.createResources();
 }
 
 void vk_window_context::cleanup()
 {
-    for (auto& img_sync : imageSync) {
-        img_sync.cleanup();
+    for (auto& semaphore : imageAvailable) {
+        semaphore.cleanup();
     }
+    for (auto& semaphore : renderFinished) {
+        semaphore.cleanup();
+    }
+    renderFinished.clear();
 
     swapChain.cleanup();
 
@@ -60,7 +67,32 @@ void vk_window_context::cleanup()
     }
 }
 
-void vk_window_context::initSurface(VkPhysicalDevice gpu, window* window)
+VkExtent2D vk_window_context::currentWindowExtent() const
+{
+    return VkExtent2D{
+        static_cast<u32>(_window->framebuffer_width()),
+        static_cast<u32>(_window->framebuffer_height())
+    };
+}
+
+bool vk_window_context::needsSwapchainRecreation() const
+{
+    const VkExtent2D extent = currentWindowExtent();
+    return bSwapchainStale || extent.width != windowExtent.width || extent.height != windowExtent.height;
+}
+
+void vk_window_context::createSwapchain()
+{
+    windowExtent = currentWindowExtent();
+    swapChain.init(_gpu, _device, surface, windowExtent);
+    bSwapchainStale = false;
+
+    while (renderFinished.size() < swapChain.imageCount) {
+        renderFinished.emplace_back().init(_device);
+    }
+}
+
+void vk_window_context::initSurface(VkPhysicalDevice gpu)
 {
 	uint32_t queueCount;
 	vkGetPhysicalDeviceQueueFamilyProperties(gpu, &queueCount, nullptr);
@@ -134,18 +166,41 @@ void vk_window_context::initSurface(VkPhysicalDevice gpu, window* window)
     std::printf("VkSurfaceKHR created successfully\n");
 }
 
-void vk_window_context::acquire_image(u32 frameIndex)
+bool vk_window_context::acquire_image(u32 frameIndex)
 {
-	u32 nextImageIndex = frameIndex % static_cast<u32>(imageSync.size());
     const VkResult result = vkAcquireNextImageKHR(_device, swapChain.swapChain, UINT64_MAX,
-        imageSync[nextImageIndex].imageAvailable, VK_NULL_HANDLE, &currentImageIndex);
-    if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR)
+        imageAvailableFor(frameIndex).handle, VK_NULL_HANDLE, &currentImageIndex);
+    if (result == VK_ERROR_OUT_OF_DATE_KHR)
+    {
+        bSwapchainStale = true;
+        return false;
+    }
+    if (result == VK_SUBOPTIMAL_KHR)
+    {
+        bSwapchainStale = true;
+        return true;
+    }
+    if (result != VK_SUCCESS)
     {
         throw std::runtime_error("Vulkan acquire failed with result " + std::to_string(result));
     }
+    return true;
 }
 
-void vk_swapchain::init(VkPhysicalDevice gpu, VkDevice device, VkSurfaceKHR surface, window* window)
+void vk_window_context::onPresentResult(VkResult result)
+{
+    if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR)
+    {
+        bSwapchainStale = true;
+        return;
+    }
+    if (result != VK_SUCCESS)
+    {
+        throw std::runtime_error("Vulkan present failed with result " + std::to_string(result));
+    }
+}
+
+void vk_swapchain::init(VkPhysicalDevice gpu, VkDevice device, VkSurfaceKHR surface, VkExtent2D framebufferExtent)
 {
     _device = device;
 
@@ -156,16 +211,11 @@ void vk_swapchain::init(VkPhysicalDevice gpu, VkDevice device, VkSurfaceKHR surf
 		throw std::runtime_error("Failed to get surface capabilities!");
 	}
 
-    int width = window->framebuffer_width();
-    int height = window->framebuffer_height();
-
-	if (capabilities.currentExtent.width == (uint32_t)-1) {
-		extent.width = width;
-		extent.height = height;
+	if (capabilities.currentExtent.width == UINT32_MAX) {
+		extent.width = std::clamp(framebufferExtent.width, capabilities.minImageExtent.width, capabilities.maxImageExtent.width);
+		extent.height = std::clamp(framebufferExtent.height, capabilities.minImageExtent.height, capabilities.maxImageExtent.height);
 	} else {
 		extent = capabilities.currentExtent;
-		width = capabilities.currentExtent.width;
-		height = capabilities.currentExtent.height;
 	}
 
 	uint32_t presentModeCount;
@@ -230,6 +280,10 @@ void vk_swapchain::init(VkPhysicalDevice gpu, VkDevice device, VkSurfaceKHR surf
         throw std::runtime_error("failed to create swap chain!");
     }
 
+    if (oldSwapchain != VK_NULL_HANDLE) {
+        vkDestroySwapchainKHR(device, oldSwapchain, nullptr);
+    }
+
     // The driver decides the real count; minImageCount above was only a request.
     if (vkGetSwapchainImagesKHR(device, swapChain, &imageCount, nullptr) != VK_SUCCESS) {
         throw std::runtime_error("Failed to get swapchain image count!");
@@ -246,5 +300,6 @@ void vk_swapchain::cleanup()
 {
     if (swapChain != VK_NULL_HANDLE) {
         vkDestroySwapchainKHR(_device, swapChain, nullptr);
+        swapChain = VK_NULL_HANDLE;
     }
 }

@@ -45,6 +45,17 @@ void window_manager::createWindow(int width, int height, const std::string& titl
     renderer::instance().add_window(new_window_handle);
 }
 
+void window_manager::resizeWindow(int index, int width, int height)
+{
+    if (index < 0 || index >= static_cast<int>(_windows.size())) {
+        throw std::runtime_error("resizeWindow: no window with index " + std::to_string(index));
+    }
+    if (width <= 0 || height <= 0) {
+        throw std::runtime_error("resizeWindow: size must be positive");
+    }
+    _windows[index]->resize(width, height);
+}
+
 window_handle window_manager::getMainWindow() const
 {
     return _mainWindow;

@@ -468,6 +468,7 @@ u32 lucus::dx_images::getShaderHandle(u32 index) const
 
 void lucus::dx_render_target::init(Com<ID3D12Device> device, const dx_render_target_desc &init_desc)
 {
+    desc = init_desc;
     bSwapChain = init_desc.bSwapChain;
     bColor = init_desc.bUseColor;
     if (bColor)
@@ -526,6 +527,15 @@ void lucus::dx_render_target::init(Com<ID3D12Device> device, const dx_render_tar
         };
         depth.init(device, depth_desc);
     }
+}
+
+void lucus::dx_render_target::resize(Com<ID3D12Device> device, u32 width, u32 height)
+{
+    cleanup();
+    dx_render_target_desc resized = desc;
+    resized.width = width;
+    resized.height = height;
+    init(device, resized);
 }
 
 void lucus::dx_render_target::cleanup()

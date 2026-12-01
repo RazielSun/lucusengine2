@@ -14,6 +14,11 @@ namespace lucus
         void init_images(dx_render_target& rt);
         void cleanup();
 
+        u32 currentWindowWidth() const;
+        u32 currentWindowHeight() const;
+        bool needsResize() const;
+        void resizeSwapchain(dx_render_target& rt);
+
         Com<ID3D12CommandQueue> mCommandQueue;
 
         Com<IDXGISwapChain3> swapChain;
@@ -32,6 +37,7 @@ namespace lucus
         private:
             Com<IDXGIFactory4> mDXGIFactory;
             Com<ID3D12Device> mDevice;
+            window* mWindow { nullptr };
             
     };
 }
