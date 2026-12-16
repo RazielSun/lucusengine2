@@ -1004,6 +1004,72 @@ regression. Until **S6** exists, nothing stops it coming back.
 
 ---
 
+## API comparison track
+
+The same backlog items, read as a study of how Vulkan, DX12 and Metal differ.
+Each one exposes a different API model; the order is the suggested study order.
+
+1. **Cross-backend image comparison (S6, start with B7).** `image_capture.cpp`
+   already captures a frame on all three backends, but nothing compares the
+   PNGs. Render one scene per API and diff against a reference with a
+   tolerance, or against each other. Differences surface API conventions:
+   - clip-space Y points down in Vulkan and up in DX12/Metal. Hence B7: Y is
+     flipped per shader with `y *= -1` (e.g. `triangle.slang:24`); flip it in
+     one place instead — negative viewport height in Vulkan or a shared shader
+     helper;
+   - swapchain sRGB formats, texel center, sampler defaults, depth range.
+
+   This is the base for the rest: without it "works" only means "did not crash".
+
+2. **Ring buffer for transient uniform data (B11).** The clearest example of
+   the different binding models: one large buffer per frame, sub-allocations by
+   offset, the offset passed with the command.
+   - DX12: already binds a root CBV (`dx_dynamic_rhi.cpp:363`), so adding the
+     offset to the GPU address is enough. 256-byte alignment.
+   - Vulkan: one descriptor set per buffer today (`vk_buffer.cpp:97`). Try
+     `UNIFORM_BUFFER_DYNAMIC`, push descriptors and buffer device address in
+     turn. Alignment from `minUniformBufferOffsetAlignment`.
+   - Metal: `setVertexBuffer:offset:`, or `setVertexBytes` for small data.
+
+   Fixes the real bug where every cube in `materials_*_test` gets the material
+   of the last object written.
+
+3. ~~**Swapchain lifecycle and window resize (B2, B6, B10, S3)**~~ **done**
+   (`729be8f`). Three different models:
+   - Vulkan: `OUT_OF_DATE` / `SUBOPTIMAL`, image count is not a constant,
+     dependent framebuffers and views are dropped on recreation;
+   - DX12: release every back-buffer reference and wait for the GPU before
+     `ResizeBuffers`;
+   - Metal: no swapchain object, `CAMetalLayer.drawableSize` and the driver own it.
+
+4. **Barriers: a mini render graph instead of manual `IMAGE_BARRIER`.** Today
+   the renderer inserts `IMAGE_BARRIER` commands itself. Let a pass declare
+   what it reads and writes and have the graph generate transitions.
+   - Vulkan: layouts plus stage/access masks; move to synchronization2;
+   - DX12: resource states or enhanced barriers;
+   - Metal: hazards are tracked automatically and our barrier is empty
+     (`m_dynamic_rhi.mm:286`) — seeing what it hides explains why Vulkan and
+     DX12 barriers are explicit.
+
+   The same graph lets the shadow pass leave the per-window loop (B5). Check
+   sync errors with `VALIDATION=gpu`.
+
+5. **Binding layout from Slang reflection and a stable PSO key (B12, S8).**
+   Slots are hardcoded today (DX12: fixed by `shader_binding`,
+   `dx_dynamic_rhi.cpp:417-429`). Generate from reflection:
+   - Vulkan descriptor set layouts,
+   - DX12 root signatures,
+   - Metal buffer/texture/sampler indices.
+
+   Alongside, an immutable `pipeline_state_desc` as the PSO cache key. Each API
+   needs different facts at pipeline creation: Vulkan — render pass
+   compatibility (or attachment formats with dynamic rendering), DX12 — RTV and
+   DSV formats, Metal — attachment pixel formats. Add the backend capability
+   struct (S8) so deferred or bindless on a backend without support is
+   rejected before the first frame.
+
+---
+
 ## Appendix — verified state
 
 Everything below was run on Linux/Vulkan (Mesa, 4 swapchain images) with the B1
