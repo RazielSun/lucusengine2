@@ -28,7 +28,7 @@ hazard · **P2** cleanup, no user-visible symptom today.
 | B8 | P2 | ~~Sampler state cannot be described through the RHI~~ **fixed** | `dynamic_rhi.hpp`, backend sampler types |
 | B9 | P2 | ~~Semaphore ring and fence ring have different lengths~~ **fixed** | `vulkan/vk_dynamic_rhi.cpp` |
 | B10 | P2 | ~~Framebuffer cache is never invalidated and its key has no context~~ **fixed** | `vulkan/` |
-| B11 | P1 | Every draw reads the last material uniform written in the frame | `renderer.cpp` |
+| B11 | P1 | ~~Every draw reads the last material uniform written in the frame~~ **fixed** | `renderer.cpp` |
 | B12 | P1 | PSO identity is mutable and does not include the render pass | `material.*`, `renderer.cpp`, RHI backends |
 | B13 | P1 | Truncated hashes are used as unique GPU resource handles | `mesh.cpp`, `material.cpp`, RHI backends |
 | B14 | P1 | Intrusive-reference ownership is inconsistent and leaks objects | `lucus-core/`, `scene.cpp`, `gltf_utils.cpp`, `renderer.cpp` |
@@ -137,9 +137,9 @@ there is nothing to observe. **B5** removes the duplicate writes entirely by
 hoisting the shadow pass out of the per-context loop.
 
 **Same defect class as B11** — one shared uniform buffer written repeatedly
-before a single submit. B3 was per window, B11 is per draw. B11 still needs the
-frame-local ring; B3 did not, because one buffer per context suffices when the
-contents are fully rewritten each frame.
+before a single submit. B3 was per window, B11 per draw. Both were fixed with
+dedicated buffers (per context, per material instance); neither needed the
+frame-local ring.
 
 ### B4 — Texture-upload tick eats a frame · P1 · **FIXED**
 
@@ -348,43 +348,25 @@ purely by accident (same pass, same size, same target handle). Both block S3.
 **Done when:** the cache is invalidated on render-target recreation and the key
 identifies its owner unambiguously.
 
-### B11 — One material uniform buffer for every draw · P1
+### B11 — One material uniform buffer for every draw · P1 · **FIXED** (`b0656ba`)
 
-**Static reproducer available:** `tests/materials_forward_test.as` and its
-deferred, bindless and mixed variants share `scenes/materials.as`. Twelve fixed
-cubes exercise base colors, checker frequencies, distinct textures, lit/unlit
-shaders and the white texture fallback. Material parameters are script-bound;
-uniform storage is deliberately still shared so the scene exposes B11 before
-the allocator change. See README for the intended layout and expected current
-failure. Smoke-test success alone does not close this item.
+Every draw bound the shared `g_defaultMaterialBufferHandle`, which was rewritten
+for each object before a single submit, so every draw read the last material
+written in the frame.
 
-Verified on Linux/Vulkan: all six presets render and capture with GPU-assisted
-and synchronization validation reporting zero errors; the full suite passes
-20 scene tests plus both CPU selftests. Forward and deferred bindfull captures
-have identical pixels on ticks 1 and 5. The four requested colors in the forward
-top row render white, confirming the shared-material-buffer defect at runtime.
+**Closed** by the material / material_instance split. Each `material_instance`
+owns its own uniform buffer, created in `prepareMaterialInstance`, and the
+forward and GBuffer passes bind `matInst->getHandle()`. The shared buffer is
+still bound in the shadow and deferred lighting passes, which do not read
+material data.
 
-[renderer.hpp:56](src/lucus-graphics/renderer.hpp#L56) ·
-[renderer.cpp:372](src/lucus-graphics/renderer.cpp#L372) ·
-[renderer.cpp:536](src/lucus-graphics/renderer.cpp#L536) ·
-[renderer.cpp:865](src/lucus-graphics/renderer.cpp#L865)
+Verified on Linux/Vulkan: the twelve cubes of `scenes/materials.as` render with
+their distinct colours (checked by eye; the suite only checks exit codes).
 
-`updateMaterialUniformBuffer` writes each object's material into the same
-`g_defaultMaterialBufferHandle`. Command recording then binds that same buffer
-for every draw, and `execute()` runs only after all objects have been recorded.
-Consequently every draw in the pass reads the last material value written for
-that frame slot. Separate texture descriptors hide part of the problem, but
-base colour, material parameters and bindless texture flags/indices are wrong.
-
-**Fix:** allocate material constants per material or per draw. A frame-local
-uniform ring with dynamic offsets scales better than one GPU buffer per object.
-The command protocol must carry the selected offset or allocation handle.
-
-Same underlying defect as **B3** (one shared buffer, many writers before a single
-submit); the same ring solves both. Do them together.
-
-**Done when:** a scene with two objects using different base colour and
-bindless-material flags renders both correctly in forward and deferred modes.
+**Not closed by this:** one GPU buffer per instance and per object, each with a
+copy per frame in flight. A frame-local uniform ring with dynamic offsets
+replaces them with one buffer per frame. That is now an optimisation and an API
+study, not a correctness fix — see the API comparison track, item 2.
 
 ### B12 — PSO identity is mutable and incomplete · P1
 
@@ -803,7 +785,8 @@ preambles and the lazy uniform-buffer creation are gone, replaced by
 
 Still open: `shadow_rt_handle` remains renderer-global (**B5**), and
 `pass_context` does not yet carry the frame slot, the acquired swapchain image
-or a frame-local uniform allocator — that arrives with **B3**/**B11**.
+or a frame-local uniform allocator — that arrives with the ring buffer
+(API comparison track, item 2).
 
 The duplication that was removed, for the record:
 
@@ -815,8 +798,8 @@ The duplication that was removed, for the record:
 
 **Fix:** a per-frame render-context struct built once per context per frame and
 passed to every pass. It should own the context extent, actual swapchain image,
-frame slot, pass targets and frame-local uniform allocator. This also provides a
-natural home for the B3 and B11 fixes.
+frame slot, pass targets and frame-local uniform allocator. This is also the
+natural home for the ring buffer.
 
 ```cpp
 struct pass_context {
@@ -910,9 +893,9 @@ engine, and it runs in the standard suite.
 |----|-------|-----------|
 | F1 | Get render object from scene by name | — |
 | F2 | Flag on render object to skip the main pass | — |
-| F3 | Simple PBR | B11 |
+| F3 | Simple PBR | — |
 | F4 | Early Z | S7 |
-| F5 | TAA like Inside | B2, B3, B11, S3, S7, F3 |
+| F5 | TAA like Inside | B2, B3, S3, S7, F3 |
 
 ### F1 — Get render object from scene by name
 
@@ -942,7 +925,7 @@ pass still evaluates plain Lambert
 So the plumbing exists; what is missing is the BRDF. Cook-Torrance in the
 deferred lighting pass, writing real material values into GBuffer B.
 
-Wants **B11** first (per-draw material constants). **B8** is done; the remaining
+**B8** is done; the remaining
 shadow-quality work — a comparison sampler for hardware PCF — belongs here,
 since PBR is where hard shadow edges start to look wrong.
 
@@ -986,9 +969,7 @@ regression. Until **S6** exists, nothing stops it coming back.
 ## Recommended execution order
 
 1. ~~**B2**~~ — done together with step 5.
-2. **B11** — make material data correct per draw. B3, the per-window half of
-   the same defect, is already fixed; this is the remaining per-draw half and
-   still wants a frame-local uniform ring with dynamic offsets.
+2. ~~**B11**~~ — done in `b0656ba` with a uniform buffer per material instance.
 3. **B12 + B13** — establish stable PSO/resource identity before adding more
    pipeline variants and transient targets.
 4. **B14** — make ownership explicit before scene lookup and scene-lifecycle
@@ -1021,7 +1002,7 @@ Each one exposes a different API model; the order is the suggested study order.
 
    This is the base for the rest: without it "works" only means "did not crash".
 
-2. **Ring buffer for transient uniform data (B11).** The clearest example of
+2. **Ring buffer for transient uniform data.** The clearest example of
    the different binding models: one large buffer per frame, sub-allocations by
    offset, the offset passed with the command.
    - DX12: already binds a root CBV (`dx_dynamic_rhi.cpp:363`), so adding the
@@ -1031,8 +1012,9 @@ Each one exposes a different API model; the order is the suggested study order.
      turn. Alignment from `minUniformBufferOffsetAlignment`.
    - Metal: `setVertexBuffer:offset:`, or `setVertexBytes` for small data.
 
-   Fixes the real bug where every cube in `materials_*_test` gets the material
-   of the last object written.
+   Not a bug fix any more: B11 was closed with a buffer per material
+   instance. The ring replaces those per-instance and per-object buffers
+   (each with a copy per frame in flight) with one buffer per frame.
 
 3. ~~**Swapchain lifecycle and window resize (B2, B6, B10, S3)**~~ **done**
    (`729be8f`). Three different models:
