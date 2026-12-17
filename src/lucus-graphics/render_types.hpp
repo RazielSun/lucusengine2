@@ -11,7 +11,7 @@ namespace lucus
     // A request. Vulkan may return more; index per-image arrays by vk_swapchain::imageCount.
     constexpr u32 g_desiredSwapchainImageCount{ 3 };
     // TODO: Make this dynamic or configurable
-    constexpr u32 g_maxUniformBufferCount{ 32 };
+    constexpr u32 g_maxUniformBufferCount{ 2048 };
     constexpr u32 g_maxTexturesCount{ 32 };
     constexpr u32 g_maxSamplersCount{ 32 };
     constexpr u32 g_maxMrtColorTargets{ 3 };
@@ -205,6 +205,13 @@ namespace lucus
     CUSTOM_RESOURCE_HANDLE(sampler_handle);
     CUSTOM_RESOURCE_HANDLE(pipeline_state_handle);
     CUSTOM_RESOURCE_HANDLE(uniform_buffer_handle);
+
+    struct uniform_buffer_allocation
+    {
+        uniform_buffer_handle handle;
+        size_t offset{ 0 };
+        u8* memoryPtr{ nullptr };
+    };
 
     struct window_gbuffer_targets
     {

@@ -36,10 +36,11 @@ namespace lucus
             virtual texture_handle createTexture(texture* tex) override;
             virtual void loadTextureToGPU(const texture_handle& tex_handle, u32 frameIndex) override;
 
-            virtual uniform_buffer_handle createUniformBuffer(size_t bufferSize, shader_binding_stage stage = shader_binding_stage::VERTEX) override;
-            virtual void getUniformBufferMemory(const uniform_buffer_handle& ub_handle, u32 frameIndex, void*& memory_ptr) override;
+            virtual uniform_buffer_handle createUniformBuffer(size_t bufferSize, u32 count, shader_binding_stage stage = shader_binding_stage::VERTEX) override;
+            virtual uniform_buffer_allocation getUniformBufferMemory(const uniform_buffer_handle& ub_handle, size_t alignedSize, size_t offset) override;
 
             virtual void execute(const window_context_handle& handle, u32 frameIndex, const gpu_command_buffer& cmd, image_capture* capture = nullptr) override;
+            virtual void waitForFrame(u32 frameIndex) override;
             virtual void waitIdle() override;
 
         protected:
@@ -116,7 +117,7 @@ namespace lucus
             std::vector<vk_sampler> _samplers;
             std::unordered_map<u32, vk_texture> _textures;
 
-            std::vector<vk_uniform_buffer> _uniformBuffers;
+            std::vector<vk_buffer> _uniformBuffers;
 
             std::vector<vk_descriptor> _descriptors;
             VkDescriptorPool _descriptorPool{ VK_NULL_HANDLE };

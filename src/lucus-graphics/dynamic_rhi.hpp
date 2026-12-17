@@ -24,6 +24,12 @@ namespace lucus
 
         virtual void init(const rhi_init_desc& desc) = 0;
 
+        inline size_t getAlignedUniformBufferSize(size_t size) const
+        {
+            // Align to 256 bytes for uniform buffers
+            return (size + 255) & ~255;
+        }
+
         const validation_status& getValidationStatus() const { return _validationStatus; }
 
         virtual window_context_handle createWindowContext(const window_handle& handle) = 0;
@@ -51,10 +57,11 @@ namespace lucus
         virtual texture_handle createTexture(texture* tex) = 0;
         virtual void loadTextureToGPU(const texture_handle& tex_handle, u32 frameIndex) = 0;
 
-        virtual uniform_buffer_handle createUniformBuffer(size_t bufferSize, shader_binding_stage stage = shader_binding_stage::VERTEX) = 0;
-        virtual void getUniformBufferMemory(const uniform_buffer_handle& ub_handle, u32 frameIndex, void*& memory_ptr) = 0;
+        virtual uniform_buffer_handle createUniformBuffer(size_t bufferSize, u32 count, shader_binding_stage stage = shader_binding_stage::VERTEX) = 0;
+        virtual uniform_buffer_allocation getUniformBufferMemory(const uniform_buffer_handle& ub_handle, size_t alignedSize, size_t offset) = 0;
 
         virtual void execute(const window_context_handle& handle, u32 frameIndex, const gpu_command_buffer& cmd, image_capture* capture = nullptr) = 0;
+        virtual void waitForFrame(u32 frameIndex) = 0;
         virtual void waitIdle() = 0;
 
     protected:

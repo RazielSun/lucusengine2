@@ -188,15 +188,16 @@ namespace lucus
 
     struct gpu_bind_uniform_buffer_command : public gpu_command_base
     {
-        gpu_bind_uniform_buffer_command(uniform_buffer_handle _ub_handle, u8 _position)
+        gpu_bind_uniform_buffer_command(uniform_buffer_handle _ub_handle, u32 _offset, u8 _position)
             : gpu_command_base(gpu_command_type::BIND_UNIFORM_BUFFER)
             , ub_handle(_ub_handle)
+            , offset(_offset)
             , position(_position)
         {}
 
         uniform_buffer_handle ub_handle;
+        u32 offset{0};
         u8 position{0};
-        u8 _pad[3]{};
     };
 
     struct gpu_bind_texture_command : public gpu_command_base

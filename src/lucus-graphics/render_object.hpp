@@ -43,6 +43,8 @@ namespace lucus
         protected:
             const uniform_buffer_handle& getHandle() const { return _handle; }
             void setHandle(const uniform_buffer_handle& handle) { _handle = handle; }
+            const uniform_buffer_allocation& getLastAllocation() const { return _lastAllocation; }
+            void setLastAllocation(const uniform_buffer_allocation& alloc) { _lastAllocation = alloc; }
 
         private:
             intrusive_ptr<mesh> _mesh;
@@ -55,5 +57,6 @@ namespace lucus
             bool bCastShadow = true;
 
             uniform_buffer_handle _handle;
+            uniform_buffer_allocation _lastAllocation;
     };
 }

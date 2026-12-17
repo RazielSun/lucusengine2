@@ -121,8 +121,6 @@ vk_dynamic_rhi::vk_dynamic_rhi()
 
 vk_dynamic_rhi::~vk_dynamic_rhi()
 {
-    vkDeviceWaitIdle(_deviceHandle);
-
     vkDestroyDescriptorPool(_deviceHandle, _descriptorPool, nullptr);
     vkDestroyDescriptorPool(_deviceHandle, _bindlessDescriptorPool, nullptr);
     for (auto& desc : _descriptors)
@@ -632,14 +630,20 @@ void vk_dynamic_rhi::execute(const window_context_handle& ctx_handle, u32 frameI
     presentFrame(ctx);
 }
 
-VkCommandBuffer vk_dynamic_rhi::beginFrame(vk_window_context& ctx, u32 frameIndex)
+void vk_dynamic_rhi::waitForFrame(u32 frameIndex)
 {
-    u32 currentFrame = frameIndex % g_framesInFlight;
-
+    const u32 currentFrame = frameIndex % g_framesInFlight;
     if (vkWaitForFences(_deviceHandle, 1, &frameSync[currentFrame].fence, VK_TRUE, UINT64_MAX) != VK_SUCCESS)
     {
         throw std::runtime_error("Vulkan frame fence wait failed");
     }
+}
+
+VkCommandBuffer vk_dynamic_rhi::beginFrame(vk_window_context& ctx, u32 frameIndex)
+{
+    const u32 currentFrame = frameIndex % g_framesInFlight;
+
+    waitForFrame(frameIndex);
 
     if (!ctx.acquire_image(frameIndex))
     {
@@ -780,7 +784,7 @@ void vk_dynamic_rhi::recordCommands(const vk_window_context& ctx, u32 currentFra
                     const auto* bu_cmd = reinterpret_cast<const gpu_bind_uniform_buffer_command*>(data);
                     assert(_activePassPipelineLayout != VK_NULL_HANDLE);
                     auto& ub = _uniformBuffers[bu_cmd->ub_handle.as_index()];
-                    vkCmdBindDescriptorSets(cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _activePassPipelineLayout, (u32)bu_cmd->position, 1, ub.get(currentFrame), 0, nullptr);
+                    vkCmdBindDescriptorSets(cmdBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, _activePassPipelineLayout, (u32)bu_cmd->position, 1, ub.getDescriptorSet(), 1, &bu_cmd->offset);
                 }
                 break;
             case gpu_command_type::BIND_TEXTURE:
@@ -993,9 +997,9 @@ void vk_dynamic_rhi::prepareFrameCapture(const vk_window_context& ctx, image_cap
                 std::to_string(ctx.swapChain.colorFormat));
     }
     capture = image_capture(ctx.swapChain.extent.width, ctx.swapChain.extent.height);
-    readback.buffer.init(_deviceHandle, _device->getGPU(), capture.byte_size(),
+    readback.buffer.init(_deviceHandle, _device->getGPU(), capture.byte_size(), 1,
         VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, VK_NULL_HANDLE, VK_NULL_HANDLE);
     readback.buffer.map();
 }
 
@@ -1065,7 +1069,7 @@ void vk_dynamic_rhi::createDescriptorPool()
 {
     {
         VkDescriptorPoolSize poolSizes[] = {
-            { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, static_cast<uint32_t>(g_framesInFlight) * g_maxUniformBufferCount },
+            { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, static_cast<uint32_t>(g_framesInFlight) * g_maxUniformBufferCount },
             { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, g_maxTexturesCount },
             { VK_DESCRIPTOR_TYPE_SAMPLER,       g_maxSamplersCount },
         };
@@ -1114,16 +1118,19 @@ void vk_dynamic_rhi::createDescriptorSetLayouts()
     _descriptors.emplace_back().init(_deviceHandle, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, shader_binding_stage::VERTEX);
     _descriptors.emplace_back().init(_deviceHandle, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, shader_binding_stage::FRAGMENT);
     _descriptors.emplace_back().init(_deviceHandle, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, shader_binding_stage::BOTH);
+    _descriptors.emplace_back().init(_deviceHandle, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, shader_binding_stage::VERTEX);
+    _descriptors.emplace_back().init(_deviceHandle, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, shader_binding_stage::FRAGMENT);
+    _descriptors.emplace_back().init(_deviceHandle, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, shader_binding_stage::BOTH);
     _descriptors.emplace_back().init(_deviceHandle, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, shader_binding_stage::FRAGMENT, true);
     _descriptors.emplace_back().init(_deviceHandle, VK_DESCRIPTOR_TYPE_SAMPLER, shader_binding_stage::FRAGMENT, true);
 }
 
 void vk_dynamic_rhi::createPassPipelineLayouts()
 {
-    auto bufferDSLVertex = findDescriptor(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, shader_binding_stage::VERTEX);
+    auto bufferDSLVertex = findDescriptor(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, shader_binding_stage::VERTEX);
     assert(bufferDSLVertex != VK_NULL_HANDLE);
 
-    auto bufferDSLBoth = findDescriptor(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, shader_binding_stage::BOTH);
+    auto bufferDSLBoth = findDescriptor(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, shader_binding_stage::BOTH);
     assert(bufferDSLBoth != VK_NULL_HANDLE);
 
     auto textureDSL = findDescriptor(VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, shader_binding_stage::FRAGMENT);
@@ -1139,7 +1146,7 @@ void vk_dynamic_rhi::createPassPipelineLayouts()
 
     const std::vector<VkDescriptorSetLayout> baseLayouts = {
         bufferDSLBoth,
-        bufferDSLVertex,
+        bufferDSLBoth,
         bufferDSLBoth,
         bufferDSLBoth,
         textureDSL,
@@ -1411,13 +1418,14 @@ void vk_dynamic_rhi::loadTextureToGPU(const texture_handle& tex_handle, u32 fram
     std::printf("Texture %u uploaded successfully\n", tex_handle.get());
 }
 
-uniform_buffer_handle vk_dynamic_rhi::createUniformBuffer(size_t bufferSize, shader_binding_stage stage)
+uniform_buffer_handle vk_dynamic_rhi::createUniformBuffer(size_t bufferSize, u32 count, shader_binding_stage stage)
 {
-    auto bufferDSL = findDescriptor(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, stage);
+    auto bufferDSL = findDescriptor(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, stage);
     assert(bufferDSL != VK_NULL_HANDLE);
 
-    vk_uniform_buffer& buffer = _uniformBuffers.emplace_back();
-    buffer.init(_deviceHandle, _device->getGPU(), bufferDSL, _descriptorPool, bufferSize);
+    vk_buffer& buffer = _uniformBuffers.emplace_back();
+    buffer.init(_deviceHandle, _device->getGPU(), getAlignedUniformBufferSize(bufferSize), count, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, bufferDSL, _descriptorPool);
+    buffer.map();
 
     uniform_buffer_handle ub_handle(static_cast<u32>(_uniformBuffers.size()));
     std::printf("Uniform buffer %d created successfully\n", ub_handle.get());
@@ -1425,7 +1433,7 @@ uniform_buffer_handle vk_dynamic_rhi::createUniformBuffer(size_t bufferSize, sha
     return ub_handle;
 }
 
-void vk_dynamic_rhi::getUniformBufferMemory(const uniform_buffer_handle& ub_handle, u32 frameIndex, void*& memory_ptr)
+uniform_buffer_allocation vk_dynamic_rhi::getUniformBufferMemory(const uniform_buffer_handle& ub_handle, size_t alignedSize, size_t offset)
 {
     if (!ub_handle.is_valid())
     {
@@ -1433,9 +1441,18 @@ void vk_dynamic_rhi::getUniformBufferMemory(const uniform_buffer_handle& ub_hand
     }
 
     auto& buffer = _uniformBuffers[ub_handle.as_index()];
+    
+    if (offset + alignedSize > buffer.getSize())
+    {
+        throw std::runtime_error("failed to get uniform buffer memory! requested size exceeds buffer size");
+    }
 
-    u32 currentFrame = frameIndex % g_framesInFlight;
-    memory_ptr = buffer.getMappedData(currentFrame);
+    uniform_buffer_allocation allocation{
+        .handle = ub_handle,
+        .offset = offset,
+        .memoryPtr = buffer.getMappedData() + offset,
+    };
+    return allocation;
 }
 
 void vk_dynamic_rhi::waitIdle()

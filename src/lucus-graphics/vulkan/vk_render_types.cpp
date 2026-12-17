@@ -343,9 +343,9 @@ void vk_mesh::init(VkDevice device, VkPhysicalDevice gpu, mesh* msh)
         vertexBuffer.init(
             device,
             gpu,
-            sizeof(vertex) * vertexCount,
+            sizeof(vertex) * vertexCount, 1,
             VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, VK_NULL_HANDLE, VK_NULL_HANDLE);
 
         vertexBuffer.map();
         vertexBuffer.write(msh->getVertices().data(), sizeof(vertex) * vertexCount);
@@ -356,9 +356,9 @@ void vk_mesh::init(VkDevice device, VkPhysicalDevice gpu, mesh* msh)
             indexBuffer.init(
                 device,
                 gpu,
-                sizeof(u32) * idxCount,
+                sizeof(u32) * idxCount, 1,
                 VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+                VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, VK_NULL_HANDLE, VK_NULL_HANDLE);
 
             indexBuffer.map();
             indexBuffer.write(msh->getIndices().data(), sizeof(u32) * idxCount);

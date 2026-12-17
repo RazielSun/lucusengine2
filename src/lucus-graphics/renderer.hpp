@@ -12,6 +12,7 @@
 namespace lucus
 {
     class dynamic_rhi;
+    class ring_buffer;
     class camera;
     struct gpu_command_buffer;
     struct image_capture;
@@ -62,16 +63,19 @@ namespace lucus
         void prepareMaterialInstance(material_instance* inst);
 
         uniform_buffer_handle viewBufferFor(const window_context_handle& ctx_handle);
-        uniform_buffer_handle ensureViewBuffer(const camera* cmr, const pass_context& pc);
-        uniform_buffer_handle ensureShadowViewBuffer(const directional_light* dir_light, u32 width, u32 height);
-        uniform_buffer_handle ensureLightBuffer(const directional_light* dir_light);
+        uniform_buffer_allocation ensureViewBuffer(const camera* cmr, const pass_context& pc);
+        uniform_buffer_allocation ensureShadowViewBuffer(const directional_light* dir_light, u32 width, u32 height);
+        uniform_buffer_allocation ensureLightBuffer(const directional_light* dir_light);
 
-        void updateFrameUniformBuffer(const uniform_buffer_handle& handle, u32 width, u32 height);
-        void updateFrameUniformBuffer(const camera* cmr, const uniform_buffer_handle& handle, u32 width, u32 height);
-        void updateFrameUniformBuffer(const directional_light* dir_light, u32 width, u32 height);
-        void updateLightUniformBuffer(const directional_light* dir_light);
-        void updateObjectUniformBuffer(const render_object* obj);
-        void updateMaterialUniformBuffer(const material_instance* inst);
+        void updateFrameUniformBuffer(const uniform_buffer_handle& handle, u32 width, u32 height, uniform_buffer_allocation& out);
+        void updateFrameUniformBuffer(const camera* cmr, const uniform_buffer_handle& handle, u32 width, u32 height, uniform_buffer_allocation& out);
+        void updateFrameUniformBuffer(const directional_light* dir_light, u32 width, u32 height, uniform_buffer_allocation& out);
+        void updateLightUniformBuffer(const directional_light* dir_light, uniform_buffer_allocation& out);
+        void updateObjectUniformBuffer(const render_object* obj, uniform_buffer_allocation& out);
+        void updateObjectUniformBufferFromRing(const render_object* obj, uniform_buffer_allocation& out);
+        void updateMaterialUniformBuffer(const material_instance* inst, uniform_buffer_allocation& out);
+
+        uniform_buffer_allocation getUniformBufferAllocation(const uniform_buffer_handle &handle, size_t bufferSize, u32 index);
 
         void initDefaultResources();
 
@@ -79,6 +83,7 @@ namespace lucus
         render_mode r_mode = render_mode::FORWARD;
         rhi_init_desc _rhiInitDesc{};
         std::shared_ptr<dynamic_rhi> _dynamicRHI;
+        std::shared_ptr<ring_buffer> _ringBuffer;
 
         std::vector<uniform_buffer_handle> _viewBuffers;
 

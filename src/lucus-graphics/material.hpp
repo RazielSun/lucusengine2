@@ -41,6 +41,9 @@ namespace lucus
         const uniform_buffer_handle& getHandle() const { return _handle; }
         void setHandle(const uniform_buffer_handle& handle) { _handle = handle; }
 
+        const uniform_buffer_allocation& getLastAllocation() const { return _lastAllocation; }
+        void setLastAllocation(const uniform_buffer_allocation& alloc) { _lastAllocation = alloc; }
+
     private:
         material* _material;
         // empty for the root instance: material owns it, a strong ref back would be a cycle
@@ -52,6 +55,7 @@ namespace lucus
         std::vector<texture_slot> _textures;
 
         uniform_buffer_handle _handle;
+        uniform_buffer_allocation _lastAllocation;
     };
 
     class material : public object

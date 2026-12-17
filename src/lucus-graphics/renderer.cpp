@@ -10,6 +10,7 @@
 #include "texture_manager.hpp"
 
 #include "dynamic_rhi.hpp"
+#include "ring_buffer.hpp"
 
 using namespace lucus;
 
@@ -81,7 +82,16 @@ void renderer::tick(float dt, image_capture* capture)
         throw std::runtime_error("Cannot capture a frame without a scene and a window context");
     }
 
+    _dynamicRHI->waitForFrame(g_frameIndex);
+
     uploadPendingTextures();
+
+    _ringBuffer->beginFrame(g_frameIndex);
+
+    if (_currentScene)
+    {
+        prepareScene(_currentScene.get());
+    }
 
     for (const auto& context : _dynamicRHI->getWindowContexts())
     {
@@ -99,7 +109,6 @@ void renderer::tick(float dt, image_capture* capture)
         {
             gpu_command_buffer cmd;
 
-            prepareScene(_currentScene.get());
             shadowPass(_currentScene.get(), cmd);
 
             if (r_mode == render_mode::DEFERRED)
@@ -123,6 +132,8 @@ void renderer::tick(float dt, image_capture* capture)
         }
     }
 
+    _ringBuffer->endFrame();
+
     g_frameIndex++;
 }
 
@@ -132,6 +143,7 @@ void renderer::cleanup()
     {
         _dynamicRHI->waitIdle();
     }
+    _ringBuffer.reset();
     _dynamicRHI.reset();
 }
 
@@ -168,16 +180,6 @@ pipeline_state_handle renderer::ensurePSO(material* mat, render_pass_name pass)
     return it->second;
 }
 
-void renderer::prepareMaterialInstance(material_instance* inst)
-{
-    if (!inst->getHandle().is_valid())
-    {
-        inst->setHandle(_dynamicRHI->createUniformBuffer(sizeof(material_uniform_buffer), shader_binding_stage::BOTH));
-    }
-
-    updateMaterialUniformBuffer(inst);
-}
-
 void renderer::prepareScene(const scene* scn)
 {
     ensurePSO(g_shadowMat.get(), render_pass_name::SHADOW_PASS);
@@ -205,15 +207,34 @@ void renderer::prepareScene(const scene* scn)
             continue;
         }
 
-        uniform_buffer_handle obj_handle = obj->getHandle();
-        if (!obj_handle.is_valid()) {
-            obj_handle = _dynamicRHI->createUniformBuffer(sizeof(object_uniform_buffer));
-            obj->setHandle(obj_handle);
+        // TODO: Static or Dynamic
+        if (false) // Static
+        {
+            uniform_buffer_handle obj_handle = obj->getHandle();
+            if (!obj_handle.is_valid()) {
+                obj_handle = _dynamicRHI->createUniformBuffer(sizeof(object_uniform_buffer), g_framesInFlight, shader_binding_stage::BOTH);
+                obj->setHandle(obj_handle);
+            }
+
+            uniform_buffer_allocation obj_alloc { obj_handle };
+            updateObjectUniformBuffer(obj, obj_alloc);
+            obj->setLastAllocation(obj_alloc);
+        }
+        else
+        {
+            uniform_buffer_allocation obj_alloc = _ringBuffer->allocate(sizeof(object_uniform_buffer));
+            updateObjectUniformBufferFromRing(obj, obj_alloc);
+            obj->setLastAllocation(obj_alloc);
         }
 
-        updateObjectUniformBuffer(obj);
+        if (!matInst->getHandle().is_valid())
+        {
+            matInst->setHandle(_dynamicRHI->createUniformBuffer(sizeof(material_uniform_buffer), g_framesInFlight, shader_binding_stage::BOTH));
+        }
+        uniform_buffer_allocation mat_alloc { matInst->getHandle() };
+        updateMaterialUniformBuffer(matInst, mat_alloc);
+        matInst->setLastAllocation(mat_alloc);
 
-        prepareMaterialInstance(matInst);
         ensurePSO(matInst->getMaterial(), scenePass);
 
         mesh_handle msh_handle = meshInst->getHandle();
@@ -253,7 +274,7 @@ uniform_buffer_handle renderer::viewBufferFor(const window_context_handle& ctx_h
 
     if (!_viewBuffers[index].is_valid())
     {
-        _viewBuffers[index] = _dynamicRHI->createUniformBuffer(sizeof(frame_uniform_buffer), shader_binding_stage::BOTH);
+        _viewBuffers[index] = _dynamicRHI->createUniformBuffer(sizeof(frame_uniform_buffer), g_framesInFlight, shader_binding_stage::BOTH);
     }
 
     return _viewBuffers[index];
@@ -269,51 +290,35 @@ const window_gbuffer_targets& renderer::requireGBufferTargets(const pass_context
     return gb;
 }
 
-uniform_buffer_handle renderer::ensureViewBuffer(const camera* cmr, const pass_context& pc)
+uniform_buffer_allocation renderer::ensureViewBuffer(const camera* cmr, const pass_context& pc)
 {
     if (!cmr)
     {
-        return g_defaultViewBufferHandle;
+        return uniform_buffer_allocation { g_defaultViewBufferHandle };
     }
 
-    updateFrameUniformBuffer(cmr, pc.view, pc.width, pc.height);
-    return pc.view;
+    uniform_buffer_allocation out { pc.view };
+    updateFrameUniformBuffer(cmr, pc.view, pc.width, pc.height, out);
+    return out;
 }
 
-uniform_buffer_handle renderer::ensureShadowViewBuffer(const directional_light* dir_light, u32 width, u32 height)
+uniform_buffer_allocation renderer::ensureLightBuffer(const directional_light* dir_light)
 {
     if (!dir_light)
     {
-        return g_defaultViewBufferHandle;
-    }
-
-    uniform_buffer_handle handle = dir_light->getViewProjHandle();
-    if (!handle.is_valid())
-    {
-        handle = _dynamicRHI->createUniformBuffer(sizeof(frame_uniform_buffer), shader_binding_stage::BOTH);
-        const_cast<directional_light*>(dir_light)->setViewProjHandle(handle);
-    }
-
-    updateFrameUniformBuffer(dir_light, width, height);
-    return handle;
-}
-
-uniform_buffer_handle renderer::ensureLightBuffer(const directional_light* dir_light)
-{
-    if (!dir_light)
-    {
-        return g_defaultLightBufferHandle;
+        return uniform_buffer_allocation { g_defaultLightBufferHandle };
     }
 
     uniform_buffer_handle handle = dir_light->getHandle();
     if (!handle.is_valid())
     {
-        handle = _dynamicRHI->createUniformBuffer(sizeof(light_uniform_buffer), shader_binding_stage::BOTH);
+        handle = _dynamicRHI->createUniformBuffer(sizeof(light_uniform_buffer), g_framesInFlight, shader_binding_stage::BOTH);
         const_cast<directional_light*>(dir_light)->setHandle(handle);
     }
 
-    updateLightUniformBuffer(dir_light);
-    return handle;
+    uniform_buffer_allocation out { handle };
+    updateLightUniformBuffer(dir_light, out);
+    return out;
 }
 
 void renderer::shadowPass(const scene* scn, gpu_command_buffer& cmd)
@@ -335,8 +340,18 @@ void renderer::shadowPass(const scene* scn, gpu_command_buffer& cmd)
     cmd.emplaceCommand<gpu_set_viewport_command>(0, 0, width, height);
     cmd.emplaceCommand<gpu_set_scissor_command>(0, 0, width, height);
     cmd.emplaceCommand<gpu_set_bindless_command>();
-
-    const uniform_buffer_handle view_handle = ensureShadowViewBuffer(scn->getDirectionalLight(), width, height);
+    
+    uniform_buffer_allocation view_alloc { g_defaultViewBufferHandle };
+    if (const directional_light* dir_light = scn->getDirectionalLight())
+    {
+        uniform_buffer_handle view_handle = dir_light->getViewProjHandle();
+        if (!view_handle.is_valid())
+        {
+            view_handle = _dynamicRHI->createUniformBuffer(sizeof(frame_uniform_buffer), g_framesInFlight, shader_binding_stage::BOTH);
+            const_cast<directional_light*>(dir_light)->setViewProjHandle(view_handle);
+        }
+        updateFrameUniformBuffer(dir_light, width, height, view_alloc);
+    }
 
     for (const auto& obj_ptr : scn->objects())
     {
@@ -364,18 +379,19 @@ void renderer::shadowPass(const scene* scn, gpu_command_buffer& cmd)
             continue;
         }
 
-        uniform_buffer_handle obj_handle = obj->getHandle();
-        assert(obj_handle.is_valid());
+        // uniform_buffer_handle obj_handle = obj->getHandle();
+        // assert(obj_handle.is_valid());
+        uniform_buffer_allocation obj_alloc = obj->getLastAllocation();
         
         pipeline_state_handle pso_handle = g_shadowMat->getPSOHandle(render_pass_name::SHADOW_PASS);
         assert(pso_handle.is_valid());
 
         cmd.emplaceCommand<gpu_bind_pipeline_command>(pso_handle);
 
-        cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(view_handle, (u8)shader_binding::VIEW);
-        cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(obj_handle, (u8)shader_binding::OBJECT);
-        cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(g_defaultMaterialBufferHandle, (u8)shader_binding::MATERIAL);
-        cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(g_defaultLightBufferHandle, (u8)shader_binding::LIGHT);
+        cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(view_alloc.handle, view_alloc.offset, (u8)shader_binding::VIEW);
+        cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(obj_alloc.handle, obj_alloc.offset, (u8)shader_binding::OBJECT);
+        cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(g_defaultMaterialBufferHandle, 0, (u8)shader_binding::MATERIAL);
+        cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(g_defaultLightBufferHandle, 0, (u8)shader_binding::LIGHT);
 
         texture_handle tex0 = g_defaultWhiteTexture->getHandle();
         assert(tex0.is_valid());
@@ -440,8 +456,8 @@ void renderer::forwardPass(const scene* scn, const pass_context& pc, gpu_command
     cmd.emplaceCommand<gpu_set_scissor_command>(0, 0, pc.width, pc.height);
     cmd.emplaceCommand<gpu_set_bindless_command>();
 
-    const uniform_buffer_handle view_handle = ensureViewBuffer(scn->getCamera(), pc);
-    const uniform_buffer_handle light_handle = ensureLightBuffer(scn->getDirectionalLight());
+    const uniform_buffer_allocation view_alloc = ensureViewBuffer(scn->getCamera(), pc);
+    const uniform_buffer_allocation light_alloc = ensureLightBuffer(scn->getDirectionalLight());
 
     for (const auto& obj_ptr : scn->objects())
     {
@@ -462,19 +478,24 @@ void renderer::forwardPass(const scene* scn, const pass_context& pc, gpu_command
 
         // TODO: Implement logic to skip rendering certain objects in shadow pass based on material properties or object flags
 
-        uniform_buffer_handle obj_handle = obj->getHandle();
-        assert(obj_handle.is_valid());
-        
+        // uniform_buffer_handle obj_handle = obj->getHandle();
+        // assert(obj_handle.is_valid());
+
         const material* mat = matInst->getMaterial();
+        assert(mat);
+        
         pipeline_state_handle pso_handle = mat->getPSOHandle(render_pass_name::FORWARD_PASS);
         assert(pso_handle.is_valid());
-        
+
         cmd.emplaceCommand<gpu_bind_pipeline_command>(pso_handle);
 
-        cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(view_handle, (u8)shader_binding::VIEW);
-        cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(mat->useObjectUniformBuffer() ? obj_handle : g_defaultObjectBufferHandle, (u8)shader_binding::OBJECT);
-        cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(matInst->getHandle(), (u8)shader_binding::MATERIAL);
-        cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(light_handle, (u8)shader_binding::LIGHT);
+        const uniform_buffer_allocation obj_alloc = mat->useObjectUniformBuffer() ? obj->getLastAllocation() : uniform_buffer_allocation { g_defaultObjectBufferHandle };
+        const uniform_buffer_allocation mat_alloc = matInst->getLastAllocation();
+
+        cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(view_alloc.handle, view_alloc.offset, (u8)shader_binding::VIEW);
+        cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(obj_alloc.handle, obj_alloc.offset, (u8)shader_binding::OBJECT);
+        cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(mat_alloc.handle, mat_alloc.offset, (u8)shader_binding::MATERIAL);
+        cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(light_alloc.handle, light_alloc.offset, (u8)shader_binding::LIGHT);
 
         cmd.emplaceCommand<gpu_bind_texture_command>(baseColorTextureFor(matInst), (u8)shader_binding::TEXTURE);
 
@@ -563,7 +584,7 @@ void renderer::gbufferPass(const scene* scn, const pass_context& pc, gpu_command
     cmd.emplaceCommand<gpu_set_scissor_command>(0, 0, pc.width, pc.height);
     cmd.emplaceCommand<gpu_set_bindless_command>();
 
-    const uniform_buffer_handle view_handle = ensureViewBuffer(scn->getCamera(), pc);
+    const uniform_buffer_allocation view_alloc = ensureViewBuffer(scn->getCamera(), pc);
 
     for (const auto& obj_ptr : scn->objects())
     {
@@ -582,19 +603,24 @@ void renderer::gbufferPass(const scene* scn, const pass_context& pc, gpu_command
             continue;
         }
 
-        uniform_buffer_handle obj_handle = obj->getHandle();
-        assert(obj_handle.is_valid());
+        // uniform_buffer_handle obj_handle = obj->getHandle();
+        // assert(obj_handle.is_valid());
         
         const material* mat = matInst->getMaterial();
+        assert(mat);
+        
         pipeline_state_handle pso_handle = mat->getPSOHandle(render_pass_name::GBUFFER_PASS);
         assert(pso_handle.is_valid());
-        
+
         cmd.emplaceCommand<gpu_bind_pipeline_command>(pso_handle);
 
-        cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(view_handle, (u8)shader_binding::VIEW);
-        cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(mat->useObjectUniformBuffer() ? obj_handle : g_defaultObjectBufferHandle, (u8)shader_binding::OBJECT);
-        cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(matInst->getHandle(), (u8)shader_binding::MATERIAL);
-        cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(g_defaultLightBufferHandle, (u8)shader_binding::LIGHT);
+        const uniform_buffer_allocation obj_alloc = mat->useObjectUniformBuffer() ? obj->getLastAllocation() : uniform_buffer_allocation { g_defaultObjectBufferHandle };
+        const uniform_buffer_allocation mat_alloc = matInst->getLastAllocation();
+
+        cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(view_alloc.handle, view_alloc.offset, (u8)shader_binding::VIEW);
+        cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(obj_alloc.handle, obj_alloc.offset, (u8)shader_binding::OBJECT);
+        cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(mat_alloc.handle, mat_alloc.offset, (u8)shader_binding::MATERIAL);
+        cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(g_defaultLightBufferHandle, 0, (u8)shader_binding::LIGHT);
 
         cmd.emplaceCommand<gpu_bind_texture_command>(baseColorTextureFor(matInst), (u8)shader_binding::TEXTURE);
 
@@ -662,12 +688,11 @@ void renderer::gbufferPass(const scene* scn, const pass_context& pc, gpu_command
 
 void renderer::lightingPass(const scene* scn, const pass_context& pc, gpu_command_buffer& cmd)
 {
-
     assert(scn);
 
     const window_gbuffer_targets& gb = requireGBufferTargets(pc, "lightingPass");
 
-    const uniform_buffer_handle view_handle = scn->getCamera() ? pc.view : g_defaultViewBufferHandle;
+    const uniform_buffer_allocation view_alloc = { scn->getCamera() ? pc.view : g_defaultViewBufferHandle };
 
     cmd.emplaceCommand<gpu_image_barrier_command>(
         pc.color,
@@ -689,17 +714,17 @@ void renderer::lightingPass(const scene* scn, const pass_context& pc, gpu_comman
     cmd.emplaceCommand<gpu_set_scissor_command>(0, 0, pc.width, pc.height);
     cmd.emplaceCommand<gpu_set_bindless_command>();
 
-    const uniform_buffer_handle light_handle = ensureLightBuffer(scn->getDirectionalLight());
+    const uniform_buffer_allocation light_alloc = ensureLightBuffer(scn->getDirectionalLight());
 
     pipeline_state_handle pso_handle = g_deferredLightingMat->getPSOHandle(render_pass_name::DEFERRED_LIGHTING_PASS);
     assert(pso_handle.is_valid());
 
     cmd.emplaceCommand<gpu_bind_pipeline_command>(pso_handle);
 
-    cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(view_handle, (u8)shader_binding::VIEW);
-    cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(g_defaultObjectBufferHandle, (u8)shader_binding::OBJECT);
-    cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(g_defaultMaterialBufferHandle, (u8)shader_binding::MATERIAL);
-    cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(light_handle, (u8)shader_binding::LIGHT);
+    cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(view_alloc.handle, view_alloc.offset, (u8)shader_binding::VIEW);
+    cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(g_defaultObjectBufferHandle, 0, (u8)shader_binding::OBJECT);
+    cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(g_defaultMaterialBufferHandle, 0, (u8)shader_binding::MATERIAL);
+    cmd.emplaceCommand<gpu_bind_uniform_buffer_command>(light_alloc.handle, light_alloc.offset, (u8)shader_binding::LIGHT);
 
     cmd.emplaceCommand<gpu_bind_texture_command>(g_defaultWhiteTexture->getHandle(), (u8)shader_binding::TEXTURE);
 
@@ -727,84 +752,106 @@ void renderer::lightingPass(const scene* scn, const pass_context& pc, gpu_comman
         image_barrier_aspect::COLOR, 0);
 }
 
-void renderer::updateFrameUniformBuffer(const uniform_buffer_handle &handle, u32 width, u32 height)
+void renderer::updateFrameUniformBuffer(const uniform_buffer_handle &handle, u32 width, u32 height, uniform_buffer_allocation& out)
 {
     frame_uniform_buffer buffer;
     buffer.other = glm::vec4((float)width, (float)height, 0.0f, 0.0f);
 
-    void* buffer_memory;
-    _dynamicRHI->getUniformBufferMemory(handle, g_frameIndex, buffer_memory);
-    std::memcpy(static_cast<u8*>(buffer_memory), &buffer, sizeof(buffer));
+    size_t bufferSize = sizeof(buffer);
+    out = getUniformBufferAllocation(handle, bufferSize, g_frameIndex % g_framesInFlight);
+    std::memcpy(static_cast<u8*>(out.memoryPtr), &buffer, bufferSize);
 }
 
-void renderer::updateFrameUniformBuffer(const camera *cmr, const uniform_buffer_handle& handle, u32 width, u32 height)
+void renderer::updateFrameUniformBuffer(const camera *cmr, const uniform_buffer_handle& handle, u32 width, u32 height, uniform_buffer_allocation& out)
 {
-    if (cmr)
+    if (cmr == nullptr)
     {
-        frame_uniform_buffer buffer;
-        buffer.view = cmr->getViewMatrix();
-        buffer.proj = cmr->getProjectionMatrix((float)width / (float)height);
-        buffer.invViewProj = glm::inverse(buffer.proj * buffer.view);
-        buffer.position = glm::vec4(cmr->getPosition(), 1.0f);
-        buffer.other = glm::vec4((float)width, (float)height, 0.0f, 0.0f);
-
-        void* buffer_memory;
-        _dynamicRHI->getUniformBufferMemory(handle, g_frameIndex, buffer_memory);
-        std::memcpy(static_cast<u8*>(buffer_memory), &buffer, sizeof(buffer));
+        return;
     }
+
+    frame_uniform_buffer buffer;
+    buffer.view = cmr->getViewMatrix();
+    buffer.proj = cmr->getProjectionMatrix((float)width / (float)height);
+    buffer.invViewProj = glm::inverse(buffer.proj * buffer.view);
+    buffer.position = glm::vec4(cmr->getPosition(), 1.0f);
+    buffer.other = glm::vec4((float)width, (float)height, 0.0f, 0.0f);
+
+    size_t bufferSize = sizeof(buffer);
+    out = getUniformBufferAllocation(handle, bufferSize, g_frameIndex % g_framesInFlight);
+    std::memcpy(static_cast<u8*>(out.memoryPtr), &buffer, bufferSize);
 }
 
-void renderer::updateFrameUniformBuffer(const directional_light* dir_light, u32 width, u32 height)
+void renderer::updateFrameUniformBuffer(const directional_light* dir_light, u32 width, u32 height, uniform_buffer_allocation& out)
 {
-    if (dir_light)
+    if (dir_light == nullptr)
     {
-        frame_uniform_buffer buffer;
-        buffer.view = dir_light->getViewMatrix();
-        buffer.proj = dir_light->getProjectionMatrix();
-        buffer.position = glm::vec4(dir_light->getPosition(), 1.0f);
-        buffer.other = glm::vec4((float)width, (float)height, 0.0f, 0.0f);
-
-        void* buffer_memory;
-        _dynamicRHI->getUniformBufferMemory(dir_light->getViewProjHandle(), g_frameIndex, buffer_memory);
-        std::memcpy(static_cast<u8*>(buffer_memory), &buffer, sizeof(buffer));
+        return;   
     }
+
+    frame_uniform_buffer buffer;
+    buffer.view = dir_light->getViewMatrix();
+    buffer.proj = dir_light->getProjectionMatrix();
+    buffer.position = glm::vec4(dir_light->getPosition(), 1.0f);
+    buffer.other = glm::vec4((float)width, (float)height, 0.0f, 0.0f);
+
+    size_t bufferSize = sizeof(buffer);
+    out = getUniformBufferAllocation(dir_light->getViewProjHandle(), bufferSize, g_frameIndex % g_framesInFlight);
+    std::memcpy(out.memoryPtr, &buffer, bufferSize);
 }
 
-void renderer::updateLightUniformBuffer(const directional_light* dir_light)
+void renderer::updateLightUniformBuffer(const directional_light* dir_light, uniform_buffer_allocation& out)
 {
-    if (dir_light)
+    if (dir_light == nullptr)
     {
-        light_uniform_buffer buffer;
-        buffer.position = glm::vec4(dir_light->getPosition(), 1.0f);
-        buffer.direction = glm::vec4(dir_light->getDirection(), 0.0f);
-        buffer.color = glm::vec4(1.f, 1.f, 1.f, 1.f);
-        buffer.ambient = glm::vec4(1.f, 1.f, 1.f, 0.1f);
-        buffer.viewProj = dir_light->getProjectionMatrix() * dir_light->getViewMatrix();
-
-        void* buffer_memory;
-        _dynamicRHI->getUniformBufferMemory(dir_light->getHandle(), g_frameIndex, buffer_memory);
-        std::memcpy(static_cast<u8*>(buffer_memory), &buffer, sizeof(buffer));
+        return;
     }
+
+    light_uniform_buffer buffer;
+    buffer.position = glm::vec4(dir_light->getPosition(), 1.0f);
+    buffer.direction = glm::vec4(dir_light->getDirection(), 0.0f);
+    buffer.color = glm::vec4(1.f, 1.f, 1.f, 1.f);
+    buffer.ambient = glm::vec4(1.f, 1.f, 1.f, 0.1f);
+    buffer.viewProj = dir_light->getProjectionMatrix() * dir_light->getViewMatrix();
+
+    size_t bufferSize = sizeof(buffer);
+    out = getUniformBufferAllocation(dir_light->getHandle(), bufferSize, g_frameIndex % g_framesInFlight);
+    std::memcpy(out.memoryPtr, &buffer, bufferSize); 
 }
 
-void renderer::updateObjectUniformBuffer(const render_object* obj)
+void renderer::updateObjectUniformBuffer(const render_object* obj, uniform_buffer_allocation& out)
 {
-    if (obj)
+    if (obj == nullptr)
     {
-        object_uniform_buffer oub{};
-        oub.model = math::transform_to_mat4(obj->getTransform());
-
-        void* buffer_memory;
-        _dynamicRHI->getUniformBufferMemory(obj->getHandle(), g_frameIndex, buffer_memory);
-        std::memcpy(static_cast<u8*>(buffer_memory), &oub, sizeof(oub));
+        return;
     }
+
+    object_uniform_buffer buffer{};
+    buffer.model = math::transform_to_mat4(obj->getTransform());
+
+    size_t bufferSize = sizeof(buffer);
+    out = getUniformBufferAllocation(obj->getHandle(), bufferSize, g_frameIndex % g_framesInFlight);
+    std::memcpy(out.memoryPtr, &buffer, bufferSize);
 }
 
-void renderer::updateMaterialUniformBuffer(const material_instance* inst)
+void renderer::updateObjectUniformBufferFromRing(const render_object* obj, uniform_buffer_allocation& out)
 {
-    material_uniform_buffer ub{};
-    ub.base_color = inst->getBaseColor();
-    ub.material_params = inst->getMaterialParams();
+    if (obj == nullptr)
+    {
+        return;
+    }
+
+    object_uniform_buffer buffer{};
+    buffer.model = math::transform_to_mat4(obj->getTransform());
+
+    size_t bufferSize = sizeof(buffer);
+    std::memcpy(out.memoryPtr, &buffer, bufferSize);
+}
+
+void renderer::updateMaterialUniformBuffer(const material_instance* inst, uniform_buffer_allocation& out)
+{
+    material_uniform_buffer buffer{};
+    buffer.base_color = inst->getBaseColor();
+    buffer.material_params = inst->getMaterialParams();
 
     u32 flags = 0;
     u32 albedoSlot = 0;
@@ -863,26 +910,34 @@ void renderer::updateMaterialUniformBuffer(const material_instance* inst)
         }
     }
 
-    ub.texture_info = glm::uvec4(flags, albedoSlot, normalSlot, rmeSlot);
+    buffer.texture_info = glm::uvec4(flags, albedoSlot, normalSlot, rmeSlot);
 
-    void* buffer_memory = nullptr;
-    _dynamicRHI->getUniformBufferMemory(inst->getHandle(), g_frameIndex, buffer_memory);
-    std::memcpy(static_cast<u8*>(buffer_memory), &ub, sizeof(ub));
+    size_t bufferSize = sizeof(buffer);
+    out = getUniformBufferAllocation(inst->getHandle(), bufferSize, g_frameIndex % g_framesInFlight);
+    std::memcpy(out.memoryPtr, &buffer, bufferSize);
+}
+
+uniform_buffer_allocation renderer::getUniformBufferAllocation(const uniform_buffer_handle &handle, size_t bufferSize, u32 index)
+{
+    size_t alignedSize = _dynamicRHI->getAlignedUniformBufferSize(bufferSize);
+    auto allocation = _dynamicRHI->getUniformBufferMemory(handle, alignedSize, alignedSize * index);
+    return allocation;
 }
 
 void renderer::initDefaultResources()
 {
-    g_defaultViewBufferHandle = _dynamicRHI->createUniformBuffer(sizeof(frame_uniform_buffer), shader_binding_stage::BOTH);
-    g_defaultObjectBufferHandle = _dynamicRHI->createUniformBuffer(sizeof(object_uniform_buffer));
-    g_defaultMaterialBufferHandle = _dynamicRHI->createUniformBuffer(sizeof(material_uniform_buffer), shader_binding_stage::BOTH);
-    g_defaultLightBufferHandle = _dynamicRHI->createUniformBuffer(sizeof(light_uniform_buffer), shader_binding_stage::BOTH);
+    g_defaultViewBufferHandle = _dynamicRHI->createUniformBuffer(sizeof(frame_uniform_buffer), g_framesInFlight, shader_binding_stage::BOTH);
+    g_defaultObjectBufferHandle = _dynamicRHI->createUniformBuffer(sizeof(object_uniform_buffer), g_framesInFlight, shader_binding_stage::BOTH);
+    g_defaultMaterialBufferHandle = _dynamicRHI->createUniformBuffer(sizeof(material_uniform_buffer), g_framesInFlight, shader_binding_stage::BOTH);
+    g_defaultLightBufferHandle = _dynamicRHI->createUniformBuffer(sizeof(light_uniform_buffer), g_framesInFlight, shader_binding_stage::BOTH);
 
     material_uniform_buffer default_mat{};
     for (u32 f = 0; f < g_framesInFlight; ++f)
     {
-        void* mat_mem = nullptr;
-        _dynamicRHI->getUniformBufferMemory(g_defaultMaterialBufferHandle, f, mat_mem);
-        std::memcpy(static_cast<u8*>(mat_mem), &default_mat, sizeof(default_mat));
+        size_t bufferSize = sizeof(default_mat);
+        size_t alignedSize = _dynamicRHI->getAlignedUniformBufferSize(bufferSize);
+        auto allocation = _dynamicRHI->getUniformBufferMemory(g_defaultMaterialBufferHandle, alignedSize, alignedSize * f);
+        std::memcpy(static_cast<u8*>(allocation.memoryPtr), &default_mat, bufferSize);
     }
 
     g_defaultSamplerHandle = _dynamicRHI->createSampler({}, resource_binding_mode::BINDFULL);
@@ -918,4 +973,5 @@ void renderer::initDefaultResources()
         g_deferredLightingMat->setDeferredMode(false);
     }
 
+    _ringBuffer = std::make_shared<ring_buffer>(_dynamicRHI);
 }
