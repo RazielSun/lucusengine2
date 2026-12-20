@@ -35,7 +35,7 @@ void dx_mesh::init(Com<ID3D12Device> device, mesh* msh)
     {
         // TODO: Consider staging buffer for larger meshes
         u32 vbSize = sizeof(vertex) * vertexCount;
-        vertexBuffer.init(device, vbSize);
+        vertexBuffer.init(device, vbSize, 1);
         vertexBuffer.write(msh->getVertices().data(), vbSize);
 
         vbView.BufferLocation = vertexBuffer.get()->GetGPUVirtualAddress();
@@ -47,7 +47,7 @@ void dx_mesh::init(Com<ID3D12Device> device, mesh* msh)
 
             u32 ibSize = sizeof(u32) * idxCount;
 
-            indexBuffer.init(device, ibSize);
+            indexBuffer.init(device, ibSize, 1);
             indexBuffer.write(msh->getIndices().data(), ibSize);
 
             ibView.BufferLocation = indexBuffer.get()->GetGPUVirtualAddress();

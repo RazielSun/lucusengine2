@@ -692,7 +692,7 @@ void renderer::lightingPass(const scene* scn, const pass_context& pc, gpu_comman
 
     const window_gbuffer_targets& gb = requireGBufferTargets(pc, "lightingPass");
 
-    const uniform_buffer_allocation view_alloc = { scn->getCamera() ? pc.view : g_defaultViewBufferHandle };
+    const uniform_buffer_allocation view_alloc = ensureViewBuffer(scn->getCamera(), pc);
 
     cmd.emplaceCommand<gpu_image_barrier_command>(
         pc.color,

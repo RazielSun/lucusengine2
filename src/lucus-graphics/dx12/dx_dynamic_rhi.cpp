@@ -396,7 +396,7 @@ void dx_dynamic_rhi::recordCommands(const dx_window_context& ctx, u32 frameIndex
                     const auto* bu_cmd = reinterpret_cast<const gpu_bind_uniform_buffer_command*>(data);
                     auto& ub = _uniformBuffers[bu_cmd->ub_handle.as_index()];
                     // Root parameter index must match `shader_binding` for the first CBVs (VIEW=0 .. LIGHT=3).
-                    commandBuffer->SetGraphicsRootConstantBufferView((u32)bu_cmd->position, ub.get(currentFrame)->GetGPUVirtualAddress());
+                    commandBuffer->SetGraphicsRootConstantBufferView((u32)bu_cmd->position, ub.get()->GetGPUVirtualAddress() + bu_cmd->offset);
                 }
                 break;
             case gpu_command_type::BIND_TEXTURE:
@@ -585,6 +585,10 @@ void dx_dynamic_rhi::completeFrameCapture(const frame_readback& readback, image_
         static_cast<size_t>(readback.size - readback.footprint.Offset), readback.footprint.Footprint.RowPitch, readback.bgra);
     const D3D12_RANGE written{0, 0};
     readback.buffer->Unmap(0, &written);
+}
+
+void dx_dynamic_rhi::waitForFrame(u32 /*frameIndex*/)
+{
 }
 
 void dx_dynamic_rhi::waitIdle()
@@ -893,10 +897,10 @@ void dx_dynamic_rhi::loadTextureToGPU(const texture_handle& tex_handle, u32 fram
     std::printf("Texture %u loaded successfully\n", tex_handle.get());
 }
 
-uniform_buffer_handle dx_dynamic_rhi::createUniformBuffer(size_t bufferSize, shader_binding_stage stage)
+uniform_buffer_handle dx_dynamic_rhi::createUniformBuffer(size_t bufferSize, u32 count, shader_binding_stage stage)
 {
-    dx_uniform_buffer& buffer = _uniformBuffers.emplace_back();
-    buffer.init(_deviceHandle, bufferSize);
+    dx_buffer& buffer = _uniformBuffers.emplace_back();
+    buffer.init(_deviceHandle, getAlignedUniformBufferSize(bufferSize), count);
 
     uniform_buffer_handle ub_handle(static_cast<u32>(_uniformBuffers.size()));
     std::printf("Uniform buffer %d created successfully\n", ub_handle.get());
@@ -904,7 +908,7 @@ uniform_buffer_handle dx_dynamic_rhi::createUniformBuffer(size_t bufferSize, sha
     return ub_handle;
 }
 
-void dx_dynamic_rhi::getUniformBufferMemory(const uniform_buffer_handle& ub_handle, u32 frameIndex, void*& memory_ptr)
+uniform_buffer_allocation dx_dynamic_rhi::getUniformBufferMemory(const uniform_buffer_handle& ub_handle, size_t alignedSize, size_t offset)
 {
     if (!ub_handle.is_valid())
     {
@@ -913,8 +917,17 @@ void dx_dynamic_rhi::getUniformBufferMemory(const uniform_buffer_handle& ub_hand
 
     auto& buffer = _uniformBuffers[ub_handle.as_index()];
 
-    u32 currentFrame = frameIndex % g_framesInFlight;
-    memory_ptr = buffer.getMappedData(currentFrame);
+    if (offset + alignedSize > buffer.getSize())
+    {
+        throw std::runtime_error("failed to get uniform buffer memory! requested size exceeds buffer size");
+    }
+
+    uniform_buffer_allocation allocation{
+        .handle = ub_handle,
+        .offset = offset,
+        .memoryPtr = buffer.getMappedData() + offset,
+    };
+    return allocation;
 }
 
 void dx_dynamic_rhi::createInstance()

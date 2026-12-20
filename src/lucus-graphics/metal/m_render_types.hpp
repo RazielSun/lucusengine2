@@ -12,7 +12,6 @@ namespace lucus
     class texture;
 
     constexpr NSUInteger g_metalVertexBufferIndex{ 30 };
-    constexpr size_t g_metalConstantBufferOffsetAlignment{ 256 };
     constexpr MTLPixelFormat g_metalColorTargetFormat{ MTLPixelFormatRGBA8Unorm };
     constexpr MTLPixelFormat g_metalDepthTargetFormat{ MTLPixelFormatDepth32Float };
 

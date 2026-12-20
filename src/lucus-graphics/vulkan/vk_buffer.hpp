@@ -18,9 +18,11 @@ namespace lucus
 
             VkBuffer get() const { return _buffer; }
             VkDeviceMemory getMemory() const { return _memory; }
+            u8* getMappedData() const { return static_cast<u8*>(_mapped); }
+
             VkDeviceSize getSize() const { return _slotSize * _count; }
             VkDeviceSize getSlotSize() const { return _slotSize; }
-            u8* getMappedData() const { return static_cast<u8*>(_mapped); }
+            
             VkDescriptorSet* getDescriptorSet() { return &_descriptorSet; }
 
         private:

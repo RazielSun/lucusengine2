@@ -247,8 +247,9 @@ void m_dynamic_rhi::execute(const window_context_handle& ctx_handle, u32 frameIn
         return;
     }
 
+    const u32 currentFrame = frameIndex % g_framesInFlight;
     id<MTLCommandBuffer> currentBuffer = createFrameCommandBuffer(ctx.frameSemaphore);
-    recordCommands(ctx, frameIndex % g_framesInFlight, currentBuffer, cmd);
+    recordCommands(ctx, currentFrame, currentBuffer, cmd);
 
     frame_readback readback;
     if (capture)
@@ -261,6 +262,7 @@ void m_dynamic_rhi::execute(const window_context_handle& ctx_handle, u32 frameIn
     [currentBuffer presentDrawable:ctx.currentDrawable];
     [currentBuffer commit];
     frame.submitted = true;
+    _frameCommandBuffers[currentFrame].push_back(currentBuffer);
     ctx.currentDrawable = nil;
 
     if (capture)
@@ -338,15 +340,14 @@ void m_dynamic_rhi::recordCommands(const m_window_context& ctx, u32 currentFrame
                 {
                     const auto* bu_cmd = reinterpret_cast<const gpu_bind_uniform_buffer_command*>(data);
                     auto& buffer = _uniformBuffers[bu_cmd->ub_handle.as_index()];
-                    const u32 offset = buffer.getItemStride() * currentFrame;
                     const auto& stage = buffer.getStage();
                     if (stage == shader_binding_stage::VERTEX || stage == shader_binding_stage::BOTH)
                     {
-                        [pass setVertexBuffer:buffer.get() offset:offset atIndex:(u32)bu_cmd->position];
+                        [pass setVertexBuffer:buffer.get() offset:bu_cmd->offset atIndex:(u32)bu_cmd->position];
                     }
                     if (stage == shader_binding_stage::FRAGMENT || stage == shader_binding_stage::BOTH)
                     {
-                        [pass setFragmentBuffer:buffer.get() offset:offset atIndex:(u32)bu_cmd->position];
+                        [pass setFragmentBuffer:buffer.get() offset:bu_cmd->offset atIndex:(u32)bu_cmd->position];
                     }
                 }
                 break;
@@ -620,11 +621,11 @@ void m_dynamic_rhi::loadTextureToGPU(const texture_handle& tex_handle, u32 /*fra
     std::printf("Texture %u loaded successfully\n", tex_handle.get());
 }
 
-uniform_buffer_handle m_dynamic_rhi::createUniformBuffer(size_t bufferSize, shader_binding_stage stage)
+uniform_buffer_handle m_dynamic_rhi::createUniformBuffer(size_t bufferSize, u32 count, shader_binding_stage stage)
 {
     auto& buffer = _uniformBuffers.emplace_back();
     
-    buffer.init(_deviceHandle, bufferSize, g_framesInFlight, stage, g_metalConstantBufferOffsetAlignment);
+    buffer.init(_deviceHandle, getAlignedUniformBufferSize(bufferSize), count, stage);
 
     uniform_buffer_handle ub_handle(static_cast<u32>(_uniformBuffers.size()));
 
@@ -633,7 +634,7 @@ uniform_buffer_handle m_dynamic_rhi::createUniformBuffer(size_t bufferSize, shad
     return ub_handle;
 }
 
-void m_dynamic_rhi::getUniformBufferMemory(const uniform_buffer_handle& ub_handle, u32 frameIndex, void*& memory_ptr)
+uniform_buffer_allocation m_dynamic_rhi::getUniformBufferMemory(const uniform_buffer_handle& ub_handle, size_t alignedSize, size_t offset)
 {
     if (!ub_handle.is_valid())
     {
@@ -642,8 +643,17 @@ void m_dynamic_rhi::getUniformBufferMemory(const uniform_buffer_handle& ub_handl
 
     auto& buffer = _uniformBuffers[ub_handle.as_index()];
 
-    u32 currentFrame = frameIndex % g_framesInFlight;
-    memory_ptr = buffer.getMappedData(currentFrame);
+    if (offset + alignedSize > buffer.getSize())
+    {
+        throw std::runtime_error("failed to get uniform buffer memory! requested size exceeds buffer size");
+    }
+
+    uniform_buffer_allocation allocation{
+        .handle = ub_handle,
+        .offset = offset,
+        .memoryPtr = buffer.getMappedData() + offset,
+    };
+    return allocation;
 }
 
 void m_dynamic_rhi::createDevice()
@@ -677,6 +687,16 @@ void m_dynamic_rhi::uploadTextureToGpu(m_texture& tex)
     [currentBuffer waitUntilCompleted];
 
     std::printf("Texture uploaded successfully\n");
+}
+
+void m_dynamic_rhi::waitForFrame(u32 frameIndex)
+{
+    auto& commandBuffers = _frameCommandBuffers[frameIndex % g_framesInFlight];
+    for (id<MTLCommandBuffer> commandBuffer : commandBuffers)
+    {
+        [commandBuffer waitUntilCompleted];
+    }
+    commandBuffers.clear();
 }
 
 void m_dynamic_rhi::waitIdle()
