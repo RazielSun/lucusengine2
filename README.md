@@ -101,14 +101,16 @@ SLANGC=/path/to/slangc ./scripts/compile_vulkan.sh
 
 ## Build
 
-| Platform | Command |
-|----------|---------|
-| Linux | `./scripts/build_linux.sh` |
-| Windows | `scripts\build_win.bat` |
-| macOS | `./scripts/build_mac.sh` |
+| Platform | Build | Build and run |
+|----------|-------|---------------|
+| Linux | `./scripts/build_linux.sh` | `./scripts/build_and_run_linux.sh` |
+| Windows | `scripts\build_win.bat` | `scripts\build_and_run_win.bat` |
+| macOS | `./scripts/build_mac.sh` | `./scripts/build_and_run_mac.sh` |
 
 Output: `bin/app` (or `bin/app.exe`), `bin/shaders/`.
-Note: `build_linux.sh` and `build_mac.sh` also compile shaders, link `bin/content`, and then launch `./bin/app`.
+`build_*` compiles the app and shaders and links `bin/content`. `build_and_run_*`
+does the same, then launches the app and passes its arguments through, e.g.
+`./scripts/build_and_run_linux.sh --script tests/cube_gpu_test.as --ticks 5`.
 
 Build options are environment variables, e.g. `BUILD_TYPE=Release ./scripts/build_mac.sh`
 (`BUILD_TYPE`, `GENERATOR`, `BUILD_DIR`, `CC`, `CXX`).
@@ -116,8 +118,8 @@ Build options are environment variables, e.g. `BUILD_TYPE=Release ./scripts/buil
 ### Run on macOS
 
 The default `content/scripts/main.as` uses deferred rendering, which Metal does
-not support yet, so plain `./bin/app` — and the launch at the end of
-`build_mac.sh` — exits with `Metal backend does not support deferred rendering yet`.
+not support yet, so plain `./bin/app` — and `build_and_run_mac.sh` without
+arguments — exits with `Metal backend does not support deferred rendering yet`.
 The build itself is fine. Run a forward-pass script instead, from the repo root:
 
 ```bash

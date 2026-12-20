@@ -23,7 +23,4 @@ echo [OK] Link content folder
 @REM call "%~dp0run_tests.bat"
 @REM if errorlevel 1 exit /b 1
 
-"%BIN_DST%\app.exe"
-if errorlevel 1 exit /b 1
-
 exit /b 0

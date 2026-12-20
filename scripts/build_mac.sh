@@ -14,7 +14,3 @@ echo
 echo
 echo "Create Content symlink..."
 ln -sfn "$ROOT/content" "$ROOT/bin/content"
-
-echo
-echo "Running app..."
-./bin/app

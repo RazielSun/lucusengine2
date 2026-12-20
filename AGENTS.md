@@ -23,13 +23,16 @@ Shader scripts resolve `slangc` in this order: `$SLANGC`, `scripts/tools/slang/b
 
 Compilers: clang (default) or GCC 13+.
 
-| Platform | Command |
-|----------|---------|
-| Linux | `./scripts/build_linux.sh` |
-| Windows | `scripts\build_win.bat` |
-| macOS | `./scripts/build_mac.sh` |
+| Platform | Build | Build and run |
+|----------|-------|---------------|
+| Linux | `./scripts/build_linux.sh` | `./scripts/build_and_run_linux.sh` |
+| Windows | `scripts\build_win.bat` | `scripts\build_and_run_win.bat` |
+| macOS | `./scripts/build_mac.sh` | `./scripts/build_and_run_mac.sh` |
 
 Output: `bin/app` (or `bin/app.exe`), `bin/shaders/`
+
+`build_*` only builds. `build_and_run_*` also launches the app and blocks until
+its window is closed; arguments are passed to the app.
 
 ## Tests
 
